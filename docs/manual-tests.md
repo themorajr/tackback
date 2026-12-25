@@ -19,7 +19,7 @@ Before you start, set `log_level = "debug"` in `config.toml`. After a failure, l
 | 5a | Unplug or disable one monitor | Nothing moves, and settings say that the monitors do not match |
 | 5b | Connect it again | Pinned windows return |
 | 6 | Drag a pinned window, then lock and unlock | It returns to the pinned place, not the dragged one. `config.toml` is unchanged |
-| 7 | Turn on "เปิดพร้อม Windows" and restart the PC | The tray icon is there, and pinned apps land in place |
+| 7 | Turn on "Start with Windows" and restart the PC | The tray icon is there, and pinned apps land in place |
 | 8 | Restart Explorer from Task Manager | The tray icon comes back |
 | 9 | Play a game in fullscreen and let a monitor event happen | The game keeps the focus and does not move |
 | 10 | Move the settings window between monitors with different scaling | Text stays sharp and the layout stays the same |

@@ -138,11 +138,11 @@ pub fn destroy_icon(icon: HICON) {
     }
 }
 
-const fn tip(paused: bool) -> &'static str {
+fn tip(paused: bool) -> &'static str {
     if paused {
-        text::TIP_PAUSED
+        text::TIP_PAUSED.get()
     } else {
-        text::TIP_ACTIVE
+        text::APP
     }
 }
 

@@ -4,7 +4,7 @@ use crate::config::{Config, Pin, Profile};
 use crate::geometry::Rect;
 use crate::matcher::best_pin;
 use crate::restore::{ShowState, Target};
-use crate::text;
+use crate::text::{self, Language};
 use crate::topology::{Monitor, monitor_at};
 use crate::win32::window::WindowInfo;
 
@@ -13,6 +13,7 @@ pub struct Model {
     pub screens: Vec<Screen>,
     pub rows: Vec<Row>,
     pub status: String,
+    pub language: Language,
     pub auto_restore: bool,
     pub autostart: bool,
     pub pin_hotkey: String,
@@ -67,7 +68,7 @@ impl Model {
         } else if settings.auto_restore {
             text::status_ready(monitors.len())
         } else {
-            text::STATUS_PAUSED.into()
+            text::STATUS_PAUSED.get().into()
         };
         Self {
             screens: monitors
@@ -80,6 +81,7 @@ impl Model {
                 .collect(),
             rows,
             status,
+            language: settings.language,
             auto_restore: settings.auto_restore,
             autostart,
             pin_hotkey: settings.hotkeys.pin.clone(),
@@ -151,15 +153,18 @@ fn map_frame(target: &Target, monitors: &[Monitor]) -> Rect {
 fn size(target: &Target) -> String {
     match target.state {
         ShowState::Normal => format!("{} × {}", target.frame.width(), target.frame.height()),
-        ShowState::Maximized => text::MAXIMIZED.into(),
-        ShowState::Minimized => text::MINIMIZED.into(),
+        ShowState::Maximized => text::MAXIMIZED.get().into(),
+        ShowState::Minimized => text::MINIMIZED.get().into(),
     }
 }
 
 fn place(target: &Target, monitors: &[Monitor]) -> String {
     match monitor_at(monitors, target.frame.center()) {
-        Some(i) => format!("จอ {} · {}", number(monitors, i), size(target)),
-        None => format!("{} · {}", text::OFF_SCREEN, size(target)),
+        Some(i) => {
+            let monitor = text::on_monitor(&number(monitors, i));
+            format!("{monitor} · {}", size(target))
+        }
+        None => format!("{} · {}", text::OFF_SCREEN.get(), size(target)),
     }
 }
 
@@ -224,7 +229,7 @@ pub mod tests {
             "{}",
             model.rows[0].place
         );
-        assert!(model.rows[1].place.ends_with(text::MAXIMIZED));
+        assert!(model.rows[1].place.ends_with(text::MAXIMIZED.get()));
         let left = monitors.iter().find(|m| m.bounds.left < 0).unwrap();
         assert_eq!(model.rows[1].frame, Some(left.work));
         assert_eq!(model.status, text::status_ready(3));

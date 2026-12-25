@@ -133,6 +133,7 @@ pub fn run() -> Result<(), String> {
         Config::default()
     });
     logger::set_level(config.settings.log_level);
+    text::set_language(config.settings.language);
 
     let events = EventWindow::create().map_err(|e| format!("could not start: {e}"))?;
     let folder = config_path.parent().and_then(watch);
@@ -159,7 +160,7 @@ pub fn run() -> Result<(), String> {
     logger::info!("started, version {}", env!("CARGO_PKG_VERSION"));
     app.add_tray_icon();
     if broken {
-        app.tray.warn(text::CONFIG_BROKEN);
+        app.tray.warn(text::CONFIG_BROKEN.get());
     }
     app.register_hotkeys();
     if !broken && app.config.profiles.iter().all(|p| p.pins.is_empty()) {
@@ -306,11 +307,11 @@ impl App {
         };
         let monitors = monitor::enumerate();
         let Some(jobs) = self.jobs(&monitors) else {
-            self.warn(text::LAYOUT_MISMATCH);
+            self.warn(text::LAYOUT_MISMATCH.get());
             return;
         };
         if jobs.is_empty() {
-            self.say(text::NOTHING_OPEN);
+            self.say(text::NOTHING_OPEN.get());
             return;
         }
         let mode = if pass < LAST_PASS {
@@ -339,7 +340,7 @@ impl App {
         } else if moved > 0 {
             self.say(&text::restored(moved));
         } else {
-            self.say(text::ALL_IN_PLACE);
+            self.say(text::ALL_IN_PLACE.get());
         }
     }
 
@@ -350,7 +351,7 @@ impl App {
             .and_then(|hwnd| window::inspect(hwnd, &monitors).ok())
             .filter(engine::is_pinnable);
         let Some(window) = window else {
-            self.warn(text::CANNOT_PIN);
+            self.warn(text::CANNOT_PIN.get());
             return;
         };
         let before = self.config.profiles.clone();
@@ -363,10 +364,10 @@ impl App {
                     self.tray.say(&message);
                 }
             }
-            Err(PinError::OffScreen) => self.warn(text::NOT_ON_A_MONITOR),
+            Err(PinError::OffScreen) => self.warn(text::NOT_ON_A_MONITOR.get()),
             Err(PinError::Config(e)) => {
                 logger::error!("not pinned: {e}");
-                self.warn(text::NOT_SAVED);
+                self.warn(text::NOT_SAVED.get());
             }
         }
     }
@@ -383,7 +384,7 @@ impl App {
                 label: text::menu_pin(text::app_name(window.exe_name())),
                 shortcut: hotkeys.pin.clone(),
             },
-            None => Item::Disabled(text::MENU_PIN_NOTHING),
+            None => Item::Disabled(text::MENU_PIN_NOTHING.get()),
         };
         let simple = |id, label: &str| Item::Command {
             id,
@@ -391,30 +392,30 @@ impl App {
             shortcut: String::new(),
         };
         let items = [
-            simple(command::OPEN, text::MENU_OPEN),
+            simple(command::OPEN, text::MENU_OPEN.get()),
             Item::Separator,
             pin,
             Item::Command {
                 id: command::RESTORE,
-                label: text::MENU_RESTORE.into(),
+                label: text::MENU_RESTORE.get().into(),
                 shortcut: hotkeys.restore.clone(),
             },
             Item::Separator,
             Item::Toggle {
                 id: command::AUTO_RESTORE,
-                label: text::MENU_AUTO,
+                label: text::MENU_AUTO.get(),
                 on: self.config.settings.auto_restore,
             },
             Item::Toggle {
                 id: command::AUTOSTART,
-                label: text::MENU_AUTOSTART,
+                label: text::MENU_AUTOSTART.get(),
                 on: autostart::is_enabled(),
             },
             Item::Separator,
-            simple(command::OPEN_CONFIG, text::MENU_CONFIG),
-            simple(command::DUMP, text::MENU_DUMP),
+            simple(command::OPEN_CONFIG, text::MENU_CONFIG.get()),
+            simple(command::DUMP, text::MENU_DUMP.get()),
             Item::Separator,
-            simple(command::QUIT, text::MENU_QUIT),
+            simple(command::QUIT, text::MENU_QUIT.get()),
         ];
         if let Err(e) = tray::show_menu(self.events.hwnd(), &items, position) {
             logger::error!("could not show the menu: {e}");
@@ -447,7 +448,7 @@ impl App {
     fn set_autostart(&mut self, on: bool) {
         if let Err(e) = autostart::set_enabled(on) {
             logger::error!("could not change autostart: {e}");
-            self.warn(text::AUTOSTART_FAILED);
+            self.warn(text::AUTOSTART_FAILED.get());
         }
         self.refresh_settings();
     }
@@ -490,7 +491,7 @@ impl App {
             }
             Err(e) => {
                 logger::error!("settings not saved: {e}");
-                self.warn(text::NOT_SAVED);
+                self.warn(text::NOT_SAVED.get());
                 false
             }
         }
@@ -580,6 +581,9 @@ impl App {
                 let delay = if on { SECOND_CHECK_MS } else { 0 };
                 self.change(|config| config.settings.verify_delay_ms = delay);
             }
+            Action::SetLanguage(language) => {
+                self.change(|config| config.settings.language = language);
+            }
             Action::OpenConfig => self.open_config(),
         }
     }
@@ -626,7 +630,7 @@ impl App {
                 }
             });
         } else {
-            self.warn(text::HOTKEY_TAKEN);
+            self.warn(text::HOTKEY_TAKEN.get());
         }
         self.register_hotkeys();
     }
@@ -667,6 +671,7 @@ impl App {
     fn apply_config(&mut self, config: Config) {
         self.config_stamp = stamp(&self.config_path);
         logger::set_level(config.settings.log_level);
+        text::set_language(config.settings.language);
         let old = std::mem::replace(&mut self.config, config);
         if old.settings.hotkeys != self.config.settings.hotkeys {
             self.register_hotkeys();
@@ -674,6 +679,11 @@ impl App {
         if old.settings.auto_restore != self.config.settings.auto_restore {
             logger::info!("automatic restore: {}", self.config.settings.auto_restore);
             self.update_tray_icon();
+        }
+        if old.settings.language != self.config.settings.language {
+            // Both still show the old one.
+            self.update_tray_icon();
+            self.hide_toast();
         }
         self.refresh_settings();
     }
@@ -881,7 +891,7 @@ impl App {
             }
             Err(e) => {
                 logger::error!("config not reloaded, keeping the previous one: {e}");
-                self.warn(text::CONFIG_BROKEN);
+                self.warn(text::CONFIG_BROKEN.get());
             }
         }
     }

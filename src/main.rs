@@ -6,13 +6,16 @@
 // No console window pops up. Tests keep one to print their results.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod app;
 mod cli;
 mod config;
 mod diagnostics;
+mod engine;
 mod geometry;
 mod logger;
 mod matcher;
 mod restore;
+mod scheduler;
 mod topology;
 mod win32;
 
@@ -53,6 +56,9 @@ fn main() -> ExitCode {
         Command::Place { exe_name, target } => diagnostics::place(exe_name, target),
         Command::Pin { exe_name } => diagnostics::pin(exe_name),
         Command::Restore => diagnostics::restore(),
+        Command::Run => app::run().map(|()| String::new()),
+        Command::Quit if win32::events::quit_running() => Ok("tackback is stopping\n".into()),
+        Command::Quit => Err("tackback is not running".into()),
     };
 
     let written = result.and_then(|text| match args.log_file {
@@ -68,6 +74,7 @@ fn main() -> ExitCode {
     match written {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
+            logger::error!("{message}");
             let _ = writeln!(io::stderr(), "tackback: {message}");
             ExitCode::FAILURE
         }

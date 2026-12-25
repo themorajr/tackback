@@ -132,6 +132,12 @@ pub fn plan(current: &Placement, target: &Target, monitors: &[Monitor]) -> Plan 
     }
 }
 
+/// A window that covers its whole monitor without being maximized: a game or a
+/// video in fullscreen.
+pub fn is_fullscreen(current: &Placement, monitors: &[Monitor]) -> bool {
+    current.state == ShowState::Normal && monitors.iter().any(|m| m.bounds == current.frame())
+}
+
 /// The target that describes where a window is now, for pinning it. `None` when
 /// it is on no monitor.
 pub fn capture(current: &Placement, monitors: &[Monitor]) -> Option<Target> {
@@ -290,5 +296,15 @@ mod tests {
     fn does_not_capture_an_off_screen_window() {
         let current = at(Rect::from_xywh(9000, 0, 500, 500), ShowState::Normal);
         assert_eq!(capture(&current, &three_monitors()), None);
+    }
+
+    #[test]
+    fn detects_fullscreen() {
+        let monitors = three_monitors();
+        let whole = monitors[0].bounds;
+        assert!(is_fullscreen(&at(whole, ShowState::Normal), &monitors));
+        assert!(!is_fullscreen(&at(whole, ShowState::Maximized), &monitors));
+        let work = monitors[0].work;
+        assert!(!is_fullscreen(&at(work, ShowState::Normal), &monitors));
     }
 }

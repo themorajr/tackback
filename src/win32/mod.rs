@@ -1,6 +1,9 @@
 //! Every Win32 call lives below this module.
 
 pub mod console;
+pub mod events;
+pub mod folder;
+pub mod instance;
 pub mod monitor;
 pub mod window;
 

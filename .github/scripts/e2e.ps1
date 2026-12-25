@@ -148,3 +148,4 @@ try {
   Stop-Process -Name tackback, notepad -Force -ErrorAction Ignore
 }
 Write-Host "`nall checks passed"
+exit 0 # not the code of the last command that was meant to fail

@@ -1,30 +1,41 @@
-# Publishes the exe that passed CI when a version tag such as v0.1.0 is pushed.
-# How to make a release: docs/releasing.md
+# Tests and publishes the version in Cargo.toml. Start it with "Run workflow" on
+# GitHub, or by pushing its tag. How to make a release: docs/releasing.md
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 jobs:
   check:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
-      - name: The tag matches Cargo.toml and CHANGELOG.md
+      - name: Cargo.toml, CHANGELOG.md and the tag agree
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "the tag is $GITHUB_REF_NAME but Cargo.toml has $version"
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          case "$GITHUB_REF" in
+            "refs/tags/$tag" | refs/heads/main) ;;
+            *) echo "$GITHUB_REF is neither main nor the tag $tag from Cargo.toml"; exit 1 ;;
+          esac
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already released. Raise the version in Cargo.toml"
             exit 1
           fi
-          awk -v title="## $GITHUB_REF_NAME" '/^## /{on = ($0 == title); next} on' CHANGELOG.md > notes.md
+          awk -v title="## $tag" '/^## /{on = ($0 == title); next} on' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
-            echo "CHANGELOG.md has no section '## $GITHUB_REF_NAME'"
+            echo "CHANGELOG.md has no section '## $tag'"
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
           name: notes
@@ -38,7 +49,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -55,7 +66,8 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Tackback $GITHUB_REF_NAME" --notes-file dist/notes.md \
+          gh release create "$TAG" --target "$GITHUB_SHA" \
+            --title "Tackback $TAG" --notes-file dist/notes.md \
             dist/tackback.exe THIRD-PARTY-LICENSES.txt

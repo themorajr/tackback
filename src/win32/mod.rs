@@ -1,5 +1,6 @@
 //! Every Win32 call lives below this module.
 
+pub mod autostart;
 pub mod console;
 pub mod events;
 pub mod folder;

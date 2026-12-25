@@ -27,3 +27,10 @@ jobs:
       - name: Test with real windows
         shell: pwsh
         run: .github/scripts/e2e.ps1 -Exe target/release/tackback.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+          retention-days: 7

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use toml::value::Datetime;
 
 use crate::geometry::Rect;
+use crate::hotkey::Hotkey;
 use crate::logger::Level;
 use crate::matcher::{self, Subject};
 use crate::restore::{ShowState, Target};
@@ -86,6 +87,16 @@ impl Default for Hotkeys {
             pin: "Ctrl+Alt+Shift+P".into(),
             restore: "Ctrl+Alt+Shift+R".into(),
         }
+    }
+}
+
+impl Hotkeys {
+    /// An empty text turns the shortcut off.
+    pub fn parse(shortcut: &str) -> Result<Option<Hotkey>, String> {
+        if shortcut.trim().is_empty() {
+            return Ok(None);
+        }
+        shortcut.parse().map(Some)
     }
 }
 
@@ -227,6 +238,9 @@ impl Config {
                 return Err(format!("{name} must be at most {MAX_DELAY_MS}"));
             }
         }
+        for shortcut in [&s.hotkeys.pin, &s.hotkeys.restore] {
+            Hotkeys::parse(shortcut)?;
+        }
         for pin in self.profiles.iter().flat_map(|p| &p.pins) {
             let exe = &pin.exe_name;
             if exe.trim().is_empty() {
@@ -342,6 +356,8 @@ mod tests {
         assert_eq!(config.settings.verify_delay_ms, 0);
         assert_eq!(config.settings.restore_delay_ms, 2500);
         assert_eq!(config.settings.hotkeys, Hotkeys::default());
+        let off = Config::parse("version = 1\n[settings.hotkeys]\npin = \"\"").unwrap();
+        assert_eq!(Hotkeys::parse(&off.settings.hotkeys.pin), Ok(None));
     }
 
     #[test]
@@ -353,6 +369,7 @@ mod tests {
             ("width = 1080\nheight = 960", "width = 0\nheight = 960"),
             ("restore_delay_ms = 2500", "restore_delay_ms = 9000000"),
             ("exe_name = \"Discord.exe\"", "exe_name = \" \""),
+            ("Ctrl+Alt+Shift+P", "Ctrl+Hyper+P"),
             ("state = \"normal\"", "state = \"sideways\""),
         ] {
             assert!(good.contains(from), "{from} missing from:\n{good}");

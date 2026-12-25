@@ -6,7 +6,7 @@ use windows::Win32::Foundation::HWND;
 use crate::config::Profile;
 use crate::logger;
 use crate::matcher::{WindowKind, assign, classify};
-use crate::restore::{Placement, Plan, Target, is_fullscreen, plan};
+use crate::restore::{Placement, Plan, ShowState, Target, is_fullscreen, plan};
 use crate::topology::Monitor;
 use crate::win32::window::{MoveError, WindowInfo, enumerate, execute, inspect};
 
@@ -15,13 +15,27 @@ use crate::win32::window::{MoveError, WindowInfo, enumerate, execute, inspect};
 /// that had it.
 pub fn main_windows(monitors: &[Monitor], known: &[isize]) -> Result<Vec<WindowInfo>, String> {
     let mut windows = enumerate(monitors).map_err(|e| format!("could not list windows: {e}"))?;
-    windows.retain(|w| classify(&w.traits) == WindowKind::Main);
+    windows.retain(is_pinnable);
     windows.sort_by_key(|w| {
         let id = w.hwnd.0 as isize;
         let rank = known.iter().position(|&k| k == id).unwrap_or(known.len());
         (rank, std::cmp::Reverse(w.placement.normal.area()))
     });
     Ok(windows)
+}
+
+/// A main window of an app other than tackback itself.
+pub fn is_pinnable(window: &WindowInfo) -> bool {
+    window.pid != std::process::id() && classify(&window.traits) == WindowKind::Main
+}
+
+/// The window the user most likely means when they pick "pin" from the tray
+/// menu, where the menu itself has the focus.
+pub fn topmost(monitors: &[Monitor]) -> Option<WindowInfo> {
+    enumerate(monitors)
+        .ok()?
+        .into_iter()
+        .find(|w| is_pinnable(w) && w.placement.state != ShowState::Minimized)
 }
 
 /// One window that has to be at one place.

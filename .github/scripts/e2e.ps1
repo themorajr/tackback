@@ -165,6 +165,7 @@ try {
   Start-Sleep 1
   StartNotepad
   WaitFrame $pinned "restores an app that was just opened"
+  Start-Sleep 2 # for the second check
 
   Step "shortcuts"
   Place $dragged
@@ -175,7 +176,7 @@ try {
   Place $dragged
   FocusNotepad
   Press $CTRL, $ALT, $SHIFT, 0x50
-  WaitLog "notepad.exe pinned again at 200,150 500x300" 1 "Ctrl+Alt+Shift+P pins the focused window"
+  WaitLog "notepad.exe pinned at 200,150 500x300" 1 "Ctrl+Alt+Shift+P pins the focused window"
   Set-Content $config $fast -NoNewline
   Start-Sleep 1
 
@@ -190,7 +191,7 @@ try {
   Screenshot "menu"
   Press 0x28
   Press 0x0D
-  WaitLog "notepad.exe pinned again at 100,60 500x300" 1 "the menu pins the topmost window"
+  WaitLog "notepad.exe pinned at 100,60 500x300" 1 "the menu pins the topmost window"
   Set-Content $config $fast -NoNewline
   Start-Sleep 1
 

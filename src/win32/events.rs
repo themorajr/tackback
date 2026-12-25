@@ -19,19 +19,30 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+};
+use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW,
     EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, FindWindowW, GA_ROOT, GetAncestor, KillTimer, MSG,
     MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT, RegisterClassW,
-    SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_CLOSE, WM_DISPLAYCHANGE, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
-    WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE,
+    WM_HOTKEY, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{PCWSTR, w};
 
+use crate::hotkey::Hotkey;
 use crate::logger;
 use crate::scheduler::Trigger;
+
+/// Sent by the tray icon.
+pub const TRAY_MESSAGE: u32 = WM_APP + 1;
+/// The icon was activated with the keyboard. Missing from the metadata.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 const CLASS: PCWSTR = w!("tackback.events");
 
@@ -46,11 +57,20 @@ pub enum Event {
     Timer(usize),
     /// Something changed in the config folder.
     FolderChanged,
+    /// The tray icon was clicked, at this screen position.
+    TrayClicked(i32, i32),
+    /// Explorer started again and lost the tray icon.
+    TaskbarCreated,
+    /// A menu item was picked.
+    Command(u16),
+    Hotkey(i32),
     Quit,
 }
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    /// The number Windows picked for the "TaskbarCreated" message.
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
 pub fn push(event: Event) {
@@ -80,6 +100,7 @@ impl EventWindow {
             ..Default::default()
         };
         unsafe { RegisterClassW(&class) };
+        TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -145,9 +166,19 @@ impl EventWindow {
         }
     }
 
-    pub fn stop_timer(&self, id: usize) {
-        // Fails when the timer is not running, which is fine.
-        let _ = unsafe { KillTimer(Some(self.hwnd), id) };
+    pub const fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    /// Claims a shortcut for the whole system. Fails when another app has it.
+    pub fn register_hotkey(&self, id: i32, hotkey: Hotkey) -> windows::core::Result<()> {
+        let modifiers = HOT_KEY_MODIFIERS(hotkey.modifiers) | MOD_NOREPEAT;
+        unsafe { RegisterHotKey(Some(self.hwnd), id, modifiers, hotkey.key) }
+    }
+
+    pub fn unregister_hotkey(&self, id: i32) {
+        // Fails when it was not registered, which is fine.
+        let _ = unsafe { UnregisterHotKey(Some(self.hwnd), id) };
     }
 }
 
@@ -195,7 +226,24 @@ unsafe extern "system" fn window_proc(
             }
             return LRESULT(1);
         }
-        WM_TIMER => push(Event::Timer(wparam.0)),
+        WM_TIMER => {
+            // Stopped here and not when the event is handled: an open menu
+            // delays that, and the timer would fire again and again.
+            let _ = unsafe { KillTimer(Some(hwnd), wparam.0) };
+            push(Event::Timer(wparam.0));
+        }
+        TRAY_MESSAGE => match lparam.0 as u32 & 0xFFFF {
+            WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT => {
+                // Signed, because monitors can lie left of or above the primary.
+                let x = i32::from(wparam.0 as i16);
+                let y = i32::from((wparam.0 >> 16) as i16);
+                push(Event::TrayClicked(x, y));
+            }
+            _ => {}
+        },
+        WM_COMMAND => push(Event::Command(wparam.0 as u16)),
+        WM_HOTKEY => push(Event::Hotkey(wparam.0 as i32)),
+        _ if message != 0 && message == TASKBAR_CREATED.get() => push(Event::TaskbarCreated),
         // Not passed on: the app closes the window itself while it shuts down.
         WM_CLOSE => push(Event::Quit),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

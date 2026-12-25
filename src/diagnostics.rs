@@ -8,10 +8,11 @@ use crate::config::{self, Pinned};
 use crate::engine::{self, Job, Mode, Outcome};
 use crate::logger;
 use crate::matcher::{WindowKind, classify};
-use crate::restore::{Target, capture};
+use crate::pinning::{self, PinError};
+use crate::restore::Target;
 use crate::topology::{Monitor, monitor_at};
 use crate::win32::window::{WindowInfo, enumerate};
-use crate::win32::{local_datetime, local_timestamp, monitor};
+use crate::win32::{local_timestamp, monitor};
 
 /// A report of the monitors and windows, for finding an app's class and title.
 pub fn list_windows(all: bool) -> Result<String, String> {
@@ -103,34 +104,27 @@ pub fn place(exe_name: &str, target: &Target) -> Result<String, String> {
     report(settle(&[job], &monitors))
 }
 
-/// Saves where an app's main window is now. This is the only command that
-/// changes a saved position.
+/// Saves where an app's main window is now.
 pub fn pin(exe_name: &str) -> Result<String, String> {
     let path = config::default_path().ok_or("%APPDATA% is not set")?;
-    let mut config = config::load(&path)?;
     let monitors = monitor::enumerate();
     let windows = engine::main_windows(&monitors, &[])?;
     let window = find(&windows, exe_name)?;
-    let target = capture(&window.placement, &monitors)
-        .ok_or_else(|| format!("{exe_name} is not on any monitor, so it was not pinned"))?;
-
-    let result = config
-        .profile_or_new(&monitors)
-        .pin(&window.subject(), &target, local_datetime());
-    config::save(&path, &config)?;
-
-    let verb = match result {
+    let saved = pinning::pin(&path, window, &monitors).map_err(|e| match e {
+        PinError::OffScreen => format!("{exe_name} is not on any monitor, so it was not pinned"),
+        PinError::Config(message) => message,
+    })?;
+    let verb = match saved.result {
         Pinned::Added => "pinned",
         Pinned::Updated => "pinned again",
     };
-    let line = format!(
-        "{} {verb} at {}, {}",
+    Ok(format!(
+        "{} {verb} at {}, {}\nsaved to {}\n",
         window.exe_name(),
-        target.frame,
-        target.state.label()
-    );
-    logger::info!("{line}");
-    Ok(format!("{line}\nsaved to {}\n", path.display()))
+        saved.target.frame,
+        saved.target.state.label(),
+        path.display()
+    ))
 }
 
 /// Moves every pinned window back. Never writes the config.

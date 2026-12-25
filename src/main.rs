@@ -12,11 +12,15 @@ mod config;
 mod diagnostics;
 mod engine;
 mod geometry;
+mod hotkey;
 mod logger;
 mod matcher;
+mod pinning;
 mod restore;
 mod scheduler;
+mod text;
 mod topology;
+mod tray;
 mod win32;
 
 use std::fs;

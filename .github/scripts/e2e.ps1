@@ -1,7 +1,9 @@
 # Drives the real exe against real Notepad windows. For CI: it closes Notepad
 # and uses a config folder of its own.
-param([Parameter(Mandatory)] [string] $Exe)
+param([Parameter(Mandatory)] [string] $Exe, [string] $Shots = "screenshots")
 $ErrorActionPreference = "Stop"
+New-Item $Shots -ItemType Directory -Force | Out-Null
+$Shots = Resolve-Path $Shots
 $Exe = Resolve-Path $Exe
 $env:APPDATA = Join-Path ([IO.Path]::GetTempPath()) "tackback-e2e"
 Remove-Item $env:APPDATA -Recurse -Force -ErrorAction Ignore
@@ -16,7 +18,17 @@ public static extern System.IntPtr FindWindowW(string className, string title);
 public static extern bool PostMessageW(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
 [DllImport("user32.dll")]
 public static extern bool ShowWindow(System.IntPtr window, int command);
+[DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(System.IntPtr window);
+[DllImport("user32.dll")]
+public static extern void keybd_event(byte key, byte scan, uint flags, System.IntPtr extra);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern uint RegisterWindowMessageW(string name);
+[DllImport("user32.dll")]
+public static extern bool RegisterHotKey(System.IntPtr window, int id, uint modifiers, uint key);
 '@
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 function Step($name) { Write-Host "`n== $name" }
 function Check($condition, $message) {
@@ -52,11 +64,40 @@ function StartNotepad {
   foreach ($i in 1..40) { if (NotepadFrame) { return }; Start-Sleep -Milliseconds 250 }
   throw "Notepad did not open"
 }
-function Send([uint32] $message, [int] $w = 0) {
+function Press([byte[]] $keys) {
+  foreach ($key in $keys) { [E2E.Native]::keybd_event($key, 0, 0, 0) }
+  [array]::Reverse($keys)
+  foreach ($key in $keys) { [E2E.Native]::keybd_event($key, 0, 2, 0) }
+  Start-Sleep -Milliseconds 300
+}
+function FocusNotepad {
+  # Windows lets a process change the focus right after an Alt key press.
+  Press 0x12
+  [void] [E2E.Native]::SetForegroundWindow((Get-Process notepad)[0].MainWindowHandle)
+  Start-Sleep -Milliseconds 500
+}
+function Screenshot($name) {
+  $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
+  $graphics = [System.Drawing.Graphics]::FromImage($image)
+  $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+  $image.Save("$Shots/$name.png")
+}
+function WaitLog($text, $count, $message) {
+  foreach ($i in 1..20) {
+    if (@(Select-String $text $log).Count -ge $count) { Write-Host "ok: $message"; return }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "FAILED: $message"
+}
+function Send([uint32] $message, [int] $w = 0, [int] $l = 0) {
   $window = [E2E.Native]::FindWindowW("tackback.events", [NullString]::Value)
   if ($window -eq 0) { throw "the background app has no window" }
-  [void] [E2E.Native]::PostMessageW($window, $message, $w, 0)
+  [void] [E2E.Native]::PostMessageW($window, $message, $w, $l)
 }
+$COMMAND = 0x111; $TRAY = 0x8001; $CONTEXTMENU = 0x7B
+$CTRL = 0x11; $ALT = 0x12; $SHIFT = 0x10
+$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $DISPLAYCHANGE = 0x7E; $SESSION = 0x2B1; $LOCK = 7; $UNLOCK = 8
 $pinned = "60,70 640x420 normal"
 $dragged = @("200", "150", "500", "300")
@@ -124,8 +165,62 @@ try {
   Start-Sleep 1
   StartNotepad
   WaitFrame $pinned "restores an app that was just opened"
+  Start-Sleep 2 # for the second check
+
+  Step "shortcuts"
+  Place $dragged
+  Press $CTRL, $ALT, $SHIFT, 0x52
+  WaitFrame $pinned "Ctrl+Alt+Shift+R restores"
+  Start-Sleep 2
+  Screenshot "restored"
+  Place $dragged
+  FocusNotepad
+  Press $CTRL, $ALT, $SHIFT, 0x50
+  WaitLog "notepad.exe pinned at 200,150 500x300" 1 "Ctrl+Alt+Shift+P pins the focused window"
+  Set-Content $config $fast -NoNewline
+  Start-Sleep 1
+
+  Step "tray"
+  WaitLog "tray icon added" 1 "the tray icon is there"
+  Send ([E2E.Native]::RegisterWindowMessageW("TaskbarCreated"))
+  WaitLog "tray icon added" 2 "the tray icon returns after Explorer restarts"
+  Place 100, 60, 500, 300
+  FocusNotepad
+  Send $TRAY ((600 -shl 16) -bor 700) $CONTEXTMENU
+  Start-Sleep 1
+  Screenshot "menu"
+  # Without a real click the menu cannot get the keyboard focus here, so choose
+  # the pin item and close the menu with messages.
+  Send $COMMAND 1
+  Send 0x1F
+  WaitLog "notepad.exe pinned at 100,60 500x300" 1 "the menu pins the topmost window"
+  Set-Content $config $fast -NoNewline
+  Start-Sleep 1
+
+  Send $COMMAND 3
+  WaitLog "automatic restore: false" 1 "pausing works"
+  Check ((Get-Content $config -Raw) -eq ($fast -replace "auto_restore = true", "auto_restore = false")) "pausing changes only that setting"
+  Send $SESSION $LOCK
+  Send $SESSION $UNLOCK
+  Start-Sleep 2
+  Check ((NotepadFrame) -eq "100,60 500x300 normal") "nothing moves while paused"
+  Send $COMMAND 2
+  WaitFrame $pinned "restore from the menu works while paused"
+  Screenshot "paused"
+  Send $COMMAND 3
+  WaitLog "automatic restore: true" 1 "resuming works"
+
+  Send $COMMAND 4
+  Start-Sleep 1
+  Check ((Get-ItemProperty $run).tackback -eq "`"$Exe`"") "starts with Windows"
+  Send $COMMAND 4
+  Start-Sleep 1
+  Check (-not (Get-ItemProperty $run).tackback) "no longer starts with Windows"
 
   Step "live config"
+  Check ([E2E.Native]::RegisterHotKey(0, 1, 6, 0x7B)) "the script holds Ctrl+Shift+F12"
+  Set-Content $config ($fast -replace "Ctrl\+Alt\+Shift\+P", "Ctrl+Shift+F12") -NoNewline
+  WaitLog "shortcut Ctrl\+Shift\+F12 is not available" 1 "a taken shortcut is reported"
   Set-Content $config "version = " -NoNewline
   Start-Sleep 1
   Check (Select-String "config not reloaded" $log -Quiet) "a broken config is reported"
@@ -135,6 +230,10 @@ try {
   Start-Sleep 1
   Check (Select-String "config reloaded" $log -Quiet) "a repaired config is loaded"
   Check ((Get-Content $config -Raw) -eq $fast) "the background app never wrote the config"
+
+  Send $COMMAND 6
+  Start-Sleep 2
+  Check (Select-String "MAIN WINDOWS" "$env:APPDATA/tackback/logs/windows.txt" -Quiet) "the window list is written"
 
   Step "quit"
   Run --quit | Out-Null

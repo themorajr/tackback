@@ -189,8 +189,10 @@ try {
   Send $TRAY ((600 -shl 16) -bor 700) $CONTEXTMENU
   Start-Sleep 1
   Screenshot "menu"
-  Press 0x28
-  Press 0x0D
+  # Without a real click the menu cannot get the keyboard focus here, so choose
+  # the pin item and close the menu with messages.
+  Send $COMMAND 1
+  Send 0x1F
   WaitLog "notepad.exe pinned at 100,60 500x300" 1 "the menu pins the topmost window"
   Set-Content $config $fast -NoNewline
   Start-Sleep 1

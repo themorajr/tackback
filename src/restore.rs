@@ -60,8 +60,12 @@ pub struct Placement {
 }
 
 impl Placement {
+    /// The frame the user sees, or for a minimized window the one it reopens at.
     pub const fn frame(&self) -> Rect {
-        self.insets.shrink(&self.window)
+        match self.state {
+            ShowState::Minimized => self.insets.shrink(&self.normal),
+            ShowState::Normal | ShowState::Maximized => self.insets.shrink(&self.window),
+        }
     }
 }
 

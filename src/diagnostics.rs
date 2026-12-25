@@ -52,7 +52,7 @@ pub fn list_windows(all: bool) -> Result<String, String> {
 
 fn describe(out: &mut String, kind: WindowKind, w: &WindowInfo, monitors: &[Monitor]) {
     let p = &w.placement;
-    let monitor = monitor_at(monitors, p.window.center())
+    let monitor = monitor_at(monitors, p.frame().center())
         .map_or("off screen".to_string(), |i| format!("monitor {}", i + 1));
     let i = p.insets;
     let _ = writeln!(

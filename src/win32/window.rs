@@ -5,7 +5,8 @@ use std::fmt;
 
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute,
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_NCRENDERING_ENABLED, DWMWINDOWATTRIBUTE,
+    DwmGetWindowAttribute,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -138,7 +139,7 @@ fn placement(
         .and_then(|frame| FrameInsets::measure(&window, &frame.into()));
     let insets = measured.unwrap_or_else(|| {
         let dpi = normal_monitor.map_or(USER_DEFAULT_SCREEN_DPI, |monitor| monitor.dpi);
-        estimate_insets(style, dpi)
+        estimate_insets(hwnd, style, dpi)
     });
 
     Ok(Placement {
@@ -151,8 +152,12 @@ fn placement(
 }
 
 /// The resize border minus the one visible pixel, on every side but the top.
-fn estimate_insets(style: u32, dpi: u32) -> FrameInsets {
-    if style & WS_THICKFRAME.0 == 0 {
+/// Apps that draw their own frame and shadow, such as LINE, have no border even
+/// though they carry the resizable style.
+fn estimate_insets(hwnd: HWND, style: u32, dpi: u32) -> FrameInsets {
+    let system_frame =
+        dwm_attribute::<BOOL>(hwnd, DWMWA_NCRENDERING_ENABLED).is_ok_and(|on| on.as_bool());
+    if style & WS_THICKFRAME.0 == 0 || !system_frame {
         return FrameInsets::default();
     }
     let border = unsafe {

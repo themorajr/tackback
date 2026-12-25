@@ -6,8 +6,8 @@ several monitors and pulls them back after sleep, lock or reboot.
 A position is saved only when you explicitly pin a window. Dragging, resizing or closing
 a window never changes a saved position.
 
-> Work in progress. Phase 1 reads and moves windows from the command line. Pinning,
-> automatic restore, the tray icon and settings come next.
+> Work in progress. Pinning and restoring work from the command line. Automatic restore,
+> the tray icon and settings come next.
 
 ## Build
 
@@ -29,3 +29,20 @@ tackback --place Discord.exe 2560 289 1080 1200
 
 `--place` moves an app's main window once and saves nothing. Coordinates are physical
 pixels of the frame you see, and can be negative.
+
+```
+tackback --pin Discord.exe
+tackback --restore
+```
+
+`--pin` saves where the app's main window is now, for the monitors connected now. Pinning
+again updates the same entry. `--restore` moves every pinned window back.
+
+## Settings file
+
+`%APPDATA%\tackback\config.toml`. The previous version is kept beside it as
+`config.toml.bak`. Each arrangement of monitors has its own profile. When the connected
+monitors match no profile exactly, nothing is moved.
+
+In a pin, `window_class` accepts `*` for any text, and the optional `title_contains` and
+`exclude_titles` narrow down which window it applies to.

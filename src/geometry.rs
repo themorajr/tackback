@@ -61,6 +61,18 @@ impl Rect {
             && (self.bottom - other.bottom).abs() <= tolerance
     }
 
+    /// The same size, or smaller if it does not fit, in the middle of `area`.
+    pub fn centered_in(&self, area: &Rect) -> Self {
+        let width = self.width().min(area.width());
+        let height = self.height().min(area.height());
+        Self::from_xywh(
+            area.left + (area.width() - width) / 2,
+            area.top + (area.height() - height) / 2,
+            width,
+            height,
+        )
+    }
+
     const fn shifted(&self, dx: i32, dy: i32) -> Self {
         Self {
             left: self.left + dx,

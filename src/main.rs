@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod cli;
+mod config;
 mod diagnostics;
 mod geometry;
 mod logger;
@@ -50,6 +51,8 @@ fn main() -> ExitCode {
         Command::Help => Ok(format!("{}\n", cli::USAGE)),
         Command::ListWindows { all } => diagnostics::list_windows(*all),
         Command::Place { exe_name, target } => diagnostics::place(exe_name, target),
+        Command::Pin { exe_name } => diagnostics::pin(exe_name),
+        Command::Restore => diagnostics::restore(),
     };
 
     let written = result.and_then(|text| match args.log_file {

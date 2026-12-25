@@ -28,3 +28,20 @@ jobs:
           "{0:N0} bytes" -f (Get-Item $exe).Length
           & $exe --list-windows | Tee-Object -Variable out
           if ($LASTEXITCODE -ne 0 -or "$out" -notmatch "MONITORS") { exit 1 }
+      - name: Move a real window
+        shell: pwsh
+        run: |
+          $exe = "target/release/tackback.exe"
+          Start-Process notepad.exe
+          Start-Sleep 3
+          function Place([string[]] $where, [int] $expected = 0) {
+            & $exe --place notepad.exe @where 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne $expected) { throw "--place $where returned $LASTEXITCODE" }
+          }
+          Place 50, 60, 600, 400
+          Place 120, 80, 500, 300, maximized
+          Place 50, 60, 600, 400
+          Place 100, 100, 640, 480, minimized
+          Place 30, 40, 600, 400
+          Place 9000, 9000, 600, 400 -expected 1
+          & $exe --list-windows | Out-String -Stream | Select-String "notepad.exe  \[" -Context 0, 7

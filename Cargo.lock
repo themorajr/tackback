@@ -99,6 +99,7 @@ dependencies = [
  "serde",
  "toml",
  "windows",
+ "windows-numerics",
  "winresource",
 ]
 

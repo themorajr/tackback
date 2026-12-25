@@ -1,11 +1,13 @@
 //! Every Win32 call lives below this module.
 
 pub mod autostart;
+pub mod canvas;
 pub mod console;
 pub mod events;
 pub mod folder;
 pub mod instance;
 pub mod monitor;
+pub mod settings_window;
 pub mod window;
 
 use toml::value::{Date, Datetime, Time};

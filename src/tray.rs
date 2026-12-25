@@ -64,7 +64,7 @@ impl Tray {
         let mut data = self.data(NIF_ICON | NIF_TIP | NIF_SHOWTIP);
         set_text(&mut data.szTip, tip(paused));
         let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
-        destroy(old);
+        destroy_icon(old);
     }
 
     pub fn say(&self, message: &str) {
@@ -86,26 +86,8 @@ impl Tray {
     }
 
     fn load_icon(&mut self, paused: bool, dpi: u32) {
-        destroy(self.icon);
-        let id = if paused { ICON_PAUSED } else { ICON_ACTIVE };
-        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
-        let icon = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
-            LoadImageW(
-                Some(HINSTANCE(module.0)),
-                PCWSTR(id as usize as *const u16),
-                IMAGE_ICON,
-                size,
-                size,
-                LR_DEFAULTCOLOR,
-            )
-        });
-        self.icon = match icon {
-            Ok(handle) => HICON(handle.0),
-            Err(e) => {
-                logger::error!("could not load the tray icon: {e}");
-                HICON::default()
-            }
-        };
+        destroy_icon(self.icon);
+        self.icon = load_icon(paused, unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) });
     }
 
     fn data(&self, flags: NOTIFY_ICON_DATA_FLAGS) -> NOTIFYICONDATAW {
@@ -124,11 +106,33 @@ impl Drop for Tray {
     fn drop(&mut self) {
         let data = self.data(NOTIFY_ICON_DATA_FLAGS(0));
         let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
-        destroy(self.icon);
+        destroy_icon(self.icon);
     }
 }
 
-fn destroy(icon: HICON) {
+/// Loads the app icon in one size. A failure is logged and gives no icon.
+pub fn load_icon(paused: bool, size: i32) -> HICON {
+    let id = if paused { ICON_PAUSED } else { ICON_ACTIVE };
+    let icon = unsafe { GetModuleHandleW(None) }.and_then(|module| unsafe {
+        LoadImageW(
+            Some(HINSTANCE(module.0)),
+            PCWSTR(id as usize as *const u16),
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+    });
+    match icon {
+        Ok(handle) => HICON(handle.0),
+        Err(e) => {
+            logger::error!("could not load the icon: {e}");
+            HICON::default()
+        }
+    }
+}
+
+pub fn destroy_icon(icon: HICON) {
     if !icon.is_invalid() {
         let _ = unsafe { DestroyIcon(icon) };
     }

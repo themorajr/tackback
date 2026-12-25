@@ -8,17 +8,21 @@ use std::time::{Instant, SystemTime};
 
 use windows::Win32::Foundation::HWND;
 
-use crate::config::{self, Config, Hotkeys, Pin, Settings};
+use crate::config::{self, Config, Hotkeys, Pin, Profile};
 use crate::diagnostics;
 use crate::engine::{self, Job, Mode, Outcome};
+use crate::hotkey::Hotkey;
 use crate::logger;
 use crate::pinning::{self, PinError};
 use crate::scheduler::{Cooldown, LAST_PASS, Scheduler, Trigger};
+use crate::settings::model::Model;
+use crate::settings::ui::{Action, Shortcut};
+use crate::settings::{SECOND_CHECK_MS, Settings};
 use crate::text;
 use crate::topology::Monitor;
 use crate::tray::{self, Tray};
 use crate::win32::autostart;
-use crate::win32::events::{Event, EventWindow, run_loop};
+use crate::win32::events::{self, Event, EventWindow, run_loop};
 use crate::win32::folder::FolderWatch;
 use crate::win32::instance::SingleInstance;
 use crate::win32::{monitor, window};
@@ -29,6 +33,7 @@ const RESTORE_TIMER: usize = 1;
 const RELOAD_TIMER: usize = 2;
 const MANUAL_TIMER: usize = 3;
 const TRAY_TIMER: usize = 4;
+const TOAST_TIMER: usize = 5;
 const FIRST_WINDOW_ID: usize = 0x100;
 
 /// Editors write a file in several steps, so wait for the last one.
@@ -40,6 +45,7 @@ const DRAG_DELAY_MS: u32 = 500;
 const MANUAL_DELAY_MS: u32 = 500;
 /// At sign-in the taskbar may not be ready for the icon yet.
 const TRAY_DELAY_MS: u32 = 2000;
+const TOAST_MS: u32 = 6000;
 const TRAY_ATTEMPTS: u8 = 15;
 
 mod command {
@@ -50,6 +56,7 @@ mod command {
     pub const OPEN_CONFIG: u16 = 5;
     pub const DUMP: u16 = 6;
     pub const QUIT: u16 = 7;
+    pub const OPEN: u16 = 8;
 }
 
 const PIN_HOTKEY: i32 = 1;
@@ -63,6 +70,11 @@ struct Summary {
 }
 
 struct App {
+    settings: Option<Settings>,
+    /// The pins before the last change made in Settings.
+    undo: Option<Vec<Profile>>,
+    /// The user is typing a new shortcut, and the old ones are released.
+    recording: bool,
     // Before `events`, whose window the icon belongs to.
     tray: Tray,
     tray_attempts: u8,
@@ -91,7 +103,12 @@ pub fn run() -> Result<(), String> {
     let Some(_instance) = SingleInstance::claim()
         .map_err(|e| format!("could not check for another tackback: {e}"))?
     else {
-        return Err("tackback is already running".into());
+        logger::info!("already running, showing its settings");
+        return if events::open_running() {
+            Ok(())
+        } else {
+            Err("tackback is already running".into())
+        };
     };
 
     let config_path = config::default_path().ok_or("%APPDATA% is not set")?;
@@ -107,6 +124,9 @@ pub fn run() -> Result<(), String> {
     let events = EventWindow::create().map_err(|e| format!("could not start: {e}"))?;
     let folder = config_path.parent().and_then(watch);
     let mut app = App {
+        settings: None,
+        undo: None,
+        recording: false,
         tray: Tray::new(events.hwnd()),
         tray_attempts: 0,
         events,
@@ -128,6 +148,10 @@ pub fn run() -> Result<(), String> {
         app.tray.warn(text::CONFIG_BROKEN);
     }
     app.register_hotkeys();
+    if !broken && app.config.profiles.iter().all(|p| p.pins.is_empty()) {
+        // Nothing to do yet, so show where to start.
+        app.open_settings();
+    }
     app.trigger(Trigger::Startup);
     run_loop(folder.as_ref(), |event| app.handle(event));
     logger::info!("stopped");
@@ -173,6 +197,7 @@ impl App {
                 if trigger == Trigger::DisplayChanged {
                     // The scale may have changed, and the icon size with it.
                     self.update_tray_icon();
+                    self.refresh_settings();
                 }
             }
             Event::Shown(window) => self.window_opened(window),
@@ -187,11 +212,19 @@ impl App {
                 RELOAD_TIMER => self.reload_config(),
                 MANUAL_TIMER => self.manual_pass(),
                 TRAY_TIMER => self.add_tray_icon(),
+                TOAST_TIMER => self.hide_toast(),
                 FIRST_WINDOW_ID.. => self.launch_pass(id as isize),
                 _ => {}
             },
             Event::FolderChanged => self.events.set_timer(RELOAD_TIMER, RELOAD_DELAY_MS),
-            Event::TrayClicked(x, y) => self.show_menu((x, y)),
+            Event::OpenSettings => self.open_settings(),
+            Event::TrayMenu(x, y) => self.show_menu((x, y)),
+            Event::Settings(event) => {
+                let action = self.settings.as_mut().and_then(|s| s.handle(event));
+                if let Some(action) = action {
+                    self.act(action);
+                }
+            }
             Event::TaskbarCreated => {
                 self.tray_attempts = 0;
                 self.add_tray_icon();
@@ -249,11 +282,11 @@ impl App {
         };
         let monitors = monitor::enumerate();
         let Some(jobs) = self.jobs(&monitors) else {
-            self.tray.warn(text::LAYOUT_MISMATCH);
+            self.warn(text::LAYOUT_MISMATCH);
             return;
         };
         if jobs.is_empty() {
-            self.tray.say(text::NOTHING_OPEN);
+            self.say(text::NOTHING_OPEN);
             return;
         }
         let mode = if pass < LAST_PASS {
@@ -274,16 +307,15 @@ impl App {
         }
     }
 
-    fn report(&self, summary: &Summary) {
+    fn report(&mut self, summary: &Summary) {
         let moved = summary.moved.len();
         if !summary.failed.is_empty() {
             let failed: Vec<&str> = summary.failed.iter().map(String::as_str).collect();
-            self.tray
-                .warn(&text::restored_some(moved, &failed.join(", ")));
+            self.warn(&text::restored_some(moved, &failed.join(", ")));
         } else if moved > 0 {
-            self.tray.say(&text::restored(moved));
+            self.say(&text::restored(moved));
         } else {
-            self.tray.say(text::ALL_IN_PLACE);
+            self.say(text::ALL_IN_PLACE);
         }
     }
 
@@ -294,19 +326,23 @@ impl App {
             .and_then(|hwnd| window::inspect(hwnd, &monitors).ok())
             .filter(engine::is_pinnable);
         let Some(window) = window else {
-            self.tray.warn(text::CANNOT_PIN);
+            self.warn(text::CANNOT_PIN);
             return;
         };
+        let before = self.config.profiles.clone();
         match pinning::pin(&self.config_path, &window, &monitors) {
             Ok(saved) => {
                 self.apply_config(saved.config);
                 let name = text::app_name(window.exe_name());
-                self.tray.say(&text::pinned(name, saved.result));
+                let message = text::pinned(name, saved.result);
+                if !self.toast(&message, Some(before)) {
+                    self.tray.say(&message);
+                }
             }
-            Err(PinError::OffScreen) => self.tray.warn(text::NOT_ON_A_MONITOR),
+            Err(PinError::OffScreen) => self.warn(text::NOT_ON_A_MONITOR),
             Err(PinError::Config(e)) => {
                 logger::error!("not pinned: {e}");
-                self.tray.warn(text::NOT_SAVED);
+                self.warn(text::NOT_SAVED);
             }
         }
     }
@@ -331,6 +367,8 @@ impl App {
             shortcut: String::new(),
         };
         let items = [
+            simple(command::OPEN, text::MENU_OPEN),
+            Item::Separator,
             pin,
             Item::Command {
                 id: command::RESTORE,
@@ -365,22 +403,14 @@ impl App {
                 let target = self.menu_target.take();
                 self.pin(target.map(|id| HWND(id as _)));
             }
+            command::OPEN => self.open_settings(),
             command::RESTORE => self.restore_now(),
             command::AUTO_RESTORE => {
                 let on = !self.config.settings.auto_restore;
-                self.change_settings(|settings| settings.auto_restore = on);
+                self.change(|config| config.settings.auto_restore = on);
             }
-            command::AUTOSTART => {
-                if let Err(e) = autostart::set_enabled(!autostart::is_enabled()) {
-                    logger::error!("could not change autostart: {e}");
-                    self.tray.warn(text::AUTOSTART_FAILED);
-                }
-            }
-            command::OPEN_CONFIG => {
-                if let Err(e) = self.open_config() {
-                    logger::error!("could not open the config: {e}");
-                }
-            }
+            command::AUTOSTART => self.set_autostart(!autostart::is_enabled()),
+            command::OPEN_CONFIG => self.open_config(),
             command::DUMP => {
                 if let Err(e) = self.dump_windows() {
                     logger::error!("could not list the windows: {e}");
@@ -390,11 +420,24 @@ impl App {
         }
     }
 
-    fn open_config(&self) -> Result<(), String> {
-        if !self.config_path.exists() {
-            config::save(&self.config_path, &self.config)?;
+    fn set_autostart(&mut self, on: bool) {
+        if let Err(e) = autostart::set_enabled(on) {
+            logger::error!("could not change autostart: {e}");
+            self.warn(text::AUTOSTART_FAILED);
         }
-        open_in_notepad(&self.config_path)
+        self.refresh_settings();
+    }
+
+    fn open_config(&self) {
+        let opened = if self.config_path.exists() {
+            Ok(())
+        } else {
+            config::save(&self.config_path, &self.config)
+        }
+        .and_then(|()| open_in_notepad(&self.config_path));
+        if let Err(e) = opened {
+            logger::error!("could not open the config: {e}");
+        }
     }
 
     fn dump_windows(&self) -> Result<(), String> {
@@ -407,19 +450,191 @@ impl App {
         open_in_notepad(&path)
     }
 
-    /// Changes settings in the file. Pinned positions stay untouched.
-    fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+    /// Changes the config on disk because the user asked. Starts from the file
+    /// as it is now, it may have been edited a moment ago.
+    fn change(&mut self, change: impl FnOnce(&mut Config)) -> bool {
         let saved = config::load(&self.config_path).and_then(|mut config| {
-            change(&mut config.settings);
+            change(&mut config);
             config::save(&self.config_path, &config)?;
             Ok(config)
         });
         match saved {
-            Ok(config) => self.apply_config(config),
+            Ok(config) => {
+                self.apply_config(config);
+                true
+            }
             Err(e) => {
                 logger::error!("settings not saved: {e}");
-                self.tray.warn(text::NOT_SAVED);
+                self.warn(text::NOT_SAVED);
+                false
             }
+        }
+    }
+
+    fn open_settings(&mut self) {
+        self.refresh_settings();
+        if let Some(settings) = &self.settings {
+            settings.show();
+            return;
+        }
+        let model = Model::new(&self.config, &monitor::enumerate(), autostart::is_enabled());
+        match Settings::open(model) {
+            Ok(settings) => {
+                logger::debug!("settings window opened");
+                self.settings = Some(settings);
+            }
+            Err(e) => logger::error!("could not open the settings window: {e}"),
+        }
+    }
+
+    /// Shows the current state in the Settings window, if it is open.
+    fn refresh_settings(&mut self) {
+        if let Some(settings) = &mut self.settings {
+            settings.update(Model::new(
+                &self.config,
+                &monitor::enumerate(),
+                autostart::is_enabled(),
+            ));
+        }
+    }
+
+    /// Does what the user asked for in the Settings window.
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::Minimize => {}
+            Action::CloseToast => self.undo = None,
+            Action::Close => {
+                self.settings = None;
+                self.undo = None;
+                if self.recording {
+                    self.recording = false;
+                    self.register_hotkeys();
+                }
+            }
+            Action::ListWindows => self.list_open_windows(),
+            Action::SetEnabled(row, on) => {
+                // Undoing an earlier step would take this one back too.
+                self.hide_toast();
+                self.edit_pin(row, |pins, i| pins[i].enabled = on);
+            }
+            Action::Unpin(row) => {
+                let before = self.config.profiles.clone();
+                if let Some(name) = self.edit_pin(row, |pins, i| {
+                    pins.remove(i);
+                }) {
+                    logger::info!("{name} unpinned");
+                    self.toast(&text::unpinned(&name), Some(before));
+                }
+            }
+            Action::PinWindow(id) => self.pin(Some(HWND(id as _))),
+            Action::Undo => {
+                if let Some(profiles) = self.undo.take() {
+                    self.change(|config| config.profiles = profiles);
+                }
+            }
+            Action::Restore => self.restore_now(),
+            Action::SetAutoRestore(on) => {
+                self.change(|config| config.settings.auto_restore = on);
+            }
+            Action::SetAutostart(on) => self.set_autostart(on),
+            Action::Record(true) => {
+                self.recording = true;
+                // Or the old shortcut would do its job instead of arriving.
+                self.events.unregister_hotkey(PIN_HOTKEY);
+                self.events.unregister_hotkey(RESTORE_HOTKEY);
+            }
+            Action::Record(false) => {
+                self.recording = false;
+                self.register_hotkeys();
+            }
+            Action::SetHotkey(shortcut, hotkey) => self.set_hotkey(shortcut, hotkey),
+            Action::SetRestoreDelay(delay) => {
+                self.change(|config| config.settings.restore_delay_ms = delay);
+            }
+            Action::SetSecondCheck(on) => {
+                let delay = if on { SECOND_CHECK_MS } else { 0 };
+                self.change(|config| config.settings.verify_delay_ms = delay);
+            }
+            Action::OpenConfig => self.open_config(),
+        }
+    }
+
+    fn list_open_windows(&mut self) {
+        let Some(settings) = &mut self.settings else {
+            return;
+        };
+        let monitors = monitor::enumerate();
+        let windows = engine::main_windows(&monitors, &self.known).unwrap_or_default();
+        let mut model = settings.model().clone();
+        model.set_open(&self.config, &monitors, &windows);
+        settings.update(model);
+    }
+
+    /// Changes the pins a row of the Settings window belongs to. Returns the
+    /// app's name, or `None` when the file has changed in the meantime.
+    fn edit_pin(&mut self, row: usize, edit: impl FnOnce(&mut Vec<Pin>, usize)) -> Option<String> {
+        let row = self.settings.as_ref()?.model().rows.get(row)?.clone();
+        let mut found = false;
+        let saved = self.change(|config| {
+            let Some(profile) = config.profiles.get_mut(row.profile) else {
+                return;
+            };
+            if let Some(i) = profile.pins.iter().position(|pin| *pin == row.pin) {
+                found = true;
+                edit(&mut profile.pins, i);
+            }
+        });
+        (saved && found).then_some(row.name)
+    }
+
+    fn set_hotkey(&mut self, shortcut: Shortcut, hotkey: Hotkey) {
+        self.recording = false;
+        // Try it first, so the old one stays when another app has this one.
+        let free = self.events.register_hotkey(PIN_HOTKEY, hotkey).is_ok();
+        self.events.unregister_hotkey(PIN_HOTKEY);
+        if free {
+            self.change(|config| {
+                let hotkeys = &mut config.settings.hotkeys;
+                match shortcut {
+                    Shortcut::Pin => hotkeys.pin = hotkey.to_string(),
+                    Shortcut::Restore => hotkeys.restore = hotkey.to_string(),
+                }
+            });
+        } else {
+            self.warn(text::HOTKEY_TAKEN);
+        }
+        self.register_hotkeys();
+    }
+
+    /// Tells the user something, in the Settings window if they look at it.
+    fn say(&mut self, message: &str) {
+        if !self.toast(message, None) {
+            self.tray.say(message);
+        }
+    }
+
+    fn warn(&mut self, message: &str) {
+        if !self.toast(message, None) {
+            self.tray.warn(message);
+        }
+    }
+
+    /// `undo` holds the pins from before what the message is about. Returns
+    /// false when the Settings window is not there to show it.
+    fn toast(&mut self, message: &str, undo: Option<Vec<Profile>>) -> bool {
+        let Some(settings) = self.settings.as_mut().filter(|s| s.is_visible()) else {
+            return false;
+        };
+        settings.toast(message, undo.is_some());
+        self.undo = undo;
+        self.events.set_timer(TOAST_TIMER, TOAST_MS);
+        true
+    }
+
+    fn hide_toast(&mut self) {
+        self.undo = None;
+        if let Some(settings) = &mut self.settings {
+            settings.hide_toast();
         }
     }
 
@@ -435,10 +650,11 @@ impl App {
             logger::info!("automatic restore: {}", self.config.settings.auto_restore);
             self.update_tray_icon();
         }
+        self.refresh_settings();
     }
 
-    fn register_hotkeys(&self) {
-        let hotkeys = &self.config.settings.hotkeys;
+    fn register_hotkeys(&mut self) {
+        let hotkeys = self.config.settings.hotkeys.clone();
         for (id, shortcut) in [
             (PIN_HOTKEY, &hotkeys.pin),
             (RESTORE_HOTKEY, &hotkeys.restore),
@@ -450,7 +666,7 @@ impl App {
             };
             if let Err(e) = self.events.register_hotkey(id, hotkey) {
                 logger::warning!("shortcut {hotkey} is not available: {e}");
-                self.tray.warn(&text::hotkey_taken(shortcut));
+                self.warn(&text::hotkey_taken(shortcut));
             }
         }
     }
@@ -542,7 +758,7 @@ impl App {
             Outcome::Failed(window::MoveError::AccessDenied) => {
                 if self.denied.insert(job.name.clone()) {
                     logger::warning!("{}: {}", job.name, window::MoveError::AccessDenied);
-                    self.tray.warn(&text::needs_admin(name));
+                    self.warn(&text::needs_admin(name));
                 }
                 summary.failed.insert(name.into());
                 true
@@ -623,7 +839,7 @@ impl App {
             }
             Err(e) => {
                 logger::error!("config not reloaded, keeping the previous one: {e}");
-                self.tray.warn(text::CONFIG_BROKEN);
+                self.warn(text::CONFIG_BROKEN);
             }
         }
     }

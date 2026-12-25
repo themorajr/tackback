@@ -25,6 +25,57 @@ pub const AUTOSTART_FAILED: &str = "เปลี่ยนการเปิด�
 
 pub const ALL_IN_PLACE: &str = "ทุกหน้าต่างอยู่ที่เดิมแล้ว";
 
+pub const PINNED_WINDOWS: &str = "หน้าต่างที่ปักไว้";
+pub const PIN_WINDOW: &str = "ปักหน้าต่าง";
+pub const PIN: &str = "ปัก";
+pub const PIN_AGAIN: &str = "จำตำแหน่งใหม่";
+pub const PICK_TITLE: &str = "เลือกหน้าต่างที่จะปัก";
+pub const PICK_HINT: &str = "Tackback จะจำตำแหน่งและขนาดที่หน้าต่างอยู่ตอนนี้";
+pub const EMPTY_TITLE: &str = "ยังไม่ได้ปักหน้าต่างไหน";
+pub const EMPTY_HINT: &str = "จัดหน้าต่างให้อยู่ตรงที่ต้องการ แล้วกดปักหน้าต่าง";
+pub const MAXIMIZED: &str = "ขยายเต็มจอ";
+pub const MINIMIZED: &str = "ย่อไว้";
+pub const OFF_SCREEN: &str = "นอกจอ";
+pub const STATUS_PAUSED: &str = "หยุดดึงกลับอัตโนมัติอยู่";
+pub const ADVANCED: &str = "ขั้นสูง";
+pub const PIN_HOTKEY: &str = "คีย์ลัดปักหน้าต่าง";
+pub const RESTORE_HOTKEY: &str = "คีย์ลัดดึงกลับทั้งหมด";
+pub const PRESS_KEYS: &str = "กดคีย์ที่ต้องการ…";
+pub const NO_HOTKEY: &str = "ไม่ได้ตั้ง";
+pub const HOTKEY_INVALID: &str = "คีย์ลัดต้องมี Ctrl, Alt หรือ Win อยู่ด้วย";
+pub const HOTKEY_TWICE: &str = "คีย์ลัดนี้ใช้กับอีกปุ่มอยู่แล้ว";
+pub const HOTKEY_TAKEN: &str = "มีแอปอื่นใช้คีย์ลัดนี้อยู่ ลองคีย์อื่น";
+pub const DELAY: &str = "รอจอพร้อมก่อนดึงกลับ";
+pub const DELAY_HINT: &str = "เพิ่มเวลาถ้าจอตื่นช้า";
+pub const SECOND_CHECK: &str = "ตรวจซ้ำอีกรอบ";
+pub const UNDO: &str = "เลิกทำ";
+pub const MENU_OPEN: &str = "เปิด Tackback";
+
+pub fn status_ready(monitors: usize) -> String {
+    format!("ต่อครบ {monitors} จอ พร้อมดึงกลับ")
+}
+
+pub fn status_found(monitors: usize) -> String {
+    format!("พบ {monitors} จอ")
+}
+
+pub fn status_mismatch(monitors: usize) -> String {
+    format!("ต่ออยู่ {monitors} จอ ไม่ตรงกับตอนที่ปักไว้ จึงยังไม่ย้ายหน้าต่าง")
+}
+
+pub fn seconds(milliseconds: u32) -> String {
+    format!("{:.1} วินาที", f64::from(milliseconds) / 1000.0)
+}
+
+pub fn second_check_hint(milliseconds: u32) -> String {
+    let seconds = f64::from(milliseconds) / 1000.0;
+    format!("{seconds} วินาทีหลังรอบแรก เผื่อหน้าต่างขยับอีก")
+}
+
+pub fn unpinned(app: &str) -> String {
+    format!("เลิกปัก {app} แล้ว")
+}
+
 /// `Discord.exe` is shown as `Discord`.
 pub fn app_name(exe_name: &str) -> &str {
     let stem = exe_name.len().saturating_sub(4);

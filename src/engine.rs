@@ -76,6 +76,11 @@ pub enum Outcome {
     InPlace(Placement),
     /// Asked to move. Where it lands is known at the next check.
     Moved,
+    /// Like `Moved`, but the window is minimized. If it has to change to a
+    /// monitor with another scale, Windows resizes it when it opens again.
+    MovedMinimized,
+    /// Corrected something the user does not see.
+    Adjusted,
     Misplaced(Placement),
     OffScreen,
     Fullscreen,
@@ -100,6 +105,19 @@ pub fn run(job: &Job, monitors: &[Monitor], mode: Mode) -> Outcome {
             logger::warning!("{name}: {} is on no monitor, not moved", target.frame);
             Outcome::OffScreen
         }
+        Plan::SetNormal { .. } => {
+            if mode == Mode::CheckOnly {
+                logger::debug!("{name} keeps its own size under the maximized one");
+                return Outcome::InPlace(placement);
+            }
+            match execute(job.hwnd, &step) {
+                Ok(()) => {
+                    logger::debug!("{name}: corrected the size under the maximized one");
+                    Outcome::Adjusted
+                }
+                Err(e) => Outcome::Failed(e),
+            }
+        }
         Plan::Move { .. } | Plan::Minimize { .. } => {
             if mode == Mode::CheckOnly {
                 logger::warning!(
@@ -123,7 +141,11 @@ pub fn run(job: &Job, monitors: &[Monitor], mode: Mode) -> Outcome {
                         target.frame,
                         target.state.label()
                     );
-                    Outcome::Moved
+                    if matches!(step, Plan::Minimize { .. }) {
+                        Outcome::MovedMinimized
+                    } else {
+                        Outcome::Moved
+                    }
                 }
                 Err(e) => Outcome::Failed(e),
             }

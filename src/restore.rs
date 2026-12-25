@@ -83,6 +83,13 @@ pub enum Plan {
         window: Rect,
         maximize: bool,
     },
+    /// The window is maximized where it should be. Only the size it returns to
+    /// is wrong, which nobody sees yet. Windows changes that size when a window
+    /// moves to a monitor with another scale.
+    SetNormal {
+        window: Rect,
+        workspace_origin: (i32, i32),
+    },
     /// Keep the window minimized, or minimize it, and set where it reopens.
     Minimize {
         window: Rect,
@@ -117,7 +124,13 @@ pub fn plan(current: &Placement, target: &Target, monitors: &[Monitor]) -> Plan 
         (ShowState::Maximized, ShowState::Maximized)
             if monitor_at(monitors, current.window.center()) == Some(target_monitor) =>
         {
-            Plan::AlreadyThere
+            if current.normal.close_to(&window, TOLERANCE_PX) {
+                return Plan::AlreadyThere;
+            }
+            Plan::SetNormal {
+                window,
+                workspace_origin: monitors[target_monitor].workspace_origin(),
+            }
         }
         (ShowState::Normal, ShowState::Normal)
             if current.frame().close_to(&target.frame, TOLERANCE_PX) =>
@@ -223,10 +236,25 @@ mod tests {
 
     #[test]
     fn maximized_on_the_right_monitor_is_left_alone() {
-        let current = at(Rect::from_xywh(2560, 289, 1080, 1920), ShowState::Maximized);
+        let mut current = at(Rect::from_xywh(2560, 289, 1080, 1920), ShowState::Maximized);
+        current.normal = INSETS.expand(&ON_PORTRAIT);
         assert_eq!(
             plan(&current, &target(ShowState::Maximized), &three_monitors()),
             Plan::AlreadyThere
+        );
+    }
+
+    #[test]
+    fn corrects_the_size_under_a_maximized_window() {
+        let mut current = at(Rect::from_xywh(2560, 289, 1080, 1920), ShowState::Maximized);
+        // What a move from 125% to 100% leaves behind.
+        current.normal = Rect::from_xywh(2553, 289, 875, 966);
+        assert_eq!(
+            plan(&current, &target(ShowState::Maximized), &three_monitors()),
+            Plan::SetNormal {
+                window: INSETS.expand(&ON_PORTRAIT),
+                workspace_origin: (0, 0),
+            }
         );
     }
 
@@ -289,7 +317,9 @@ mod tests {
         current.normal = INSETS.expand(&Rect::from_xywh(100, 100, 2200, 800));
         let target = capture(&current, &monitors).unwrap();
         assert_eq!(target.frame, Rect::from_xywh(-1920, 501, 1920, 800));
-        assert_eq!(plan(&current, &target, &monitors), Plan::AlreadyThere);
+        // Nothing the user can see has to change.
+        let plan = plan(&current, &target, &monitors);
+        assert!(matches!(plan, Plan::SetNormal { .. }), "{plan:?}");
     }
 
     #[test]

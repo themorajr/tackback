@@ -25,13 +25,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, FindWindowW,
-    GA_ROOT, GetAncestor, GetWindowThreadProcessId, KillTimer, MSG, MWMO_INPUTAVAILABLE,
-    MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE,
-    PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
-    SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_POWERBROADCAST,
-    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    DestroyWindow, DispatchMessageW, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
+    EVENT_SYSTEM_MINIMIZEEND, FindWindowW, GA_ROOT, GetAncestor, GetWindowThreadProcessId,
+    KillTimer, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, OBJID_WINDOW,
+    PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PM_REMOVE, PeekMessageW, PostMessageW,
+    QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW, SetTimer, TranslateMessage,
+    WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE,
+    WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{PCWSTR, w};
 
@@ -57,6 +58,8 @@ pub enum Event {
     /// A window came back from being hidden by the system. This also happens
     /// when the user switches virtual desktops.
     Uncloaked(isize),
+    /// The user opened a minimized window again.
+    Reopened(isize),
     Timer(usize),
     /// Something changed in the config folder.
     FolderChanged,
@@ -137,24 +140,28 @@ impl EventWindow {
         }
         .inspect_err(|e| logger::error!("no display on and off events: {e}"))
         .ok();
-        // Two hooks, because the range between these events holds the very
+        // One hook each, because the range between these events holds the very
         // frequent EVENT_OBJECT_LOCATIONCHANGE.
-        let hooks: Vec<_> = [EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED]
-            .into_iter()
-            .map(|event| unsafe {
-                SetWinEventHook(
-                    event,
-                    event,
-                    None,
-                    Some(window_event),
-                    0,
-                    0,
-                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-                )
-            })
-            .filter(|hook| !hook.is_invalid())
-            .collect();
-        if hooks.len() < 2 {
+        let hooks: Vec<_> = [
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_UNCLOAKED,
+            EVENT_SYSTEM_MINIMIZEEND,
+        ]
+        .into_iter()
+        .map(|event| unsafe {
+            SetWinEventHook(
+                event,
+                event,
+                None,
+                Some(window_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        })
+        .filter(|hook| !hook.is_invalid())
+        .collect();
+        if hooks.len() < 3 {
             logger::error!("no events for newly opened windows");
         }
 
@@ -273,6 +280,7 @@ unsafe extern "system" fn window_event(
         let id = hwnd.0 as isize;
         push(match event {
             EVENT_OBJECT_SHOW => Event::Shown(id),
+            EVENT_SYSTEM_MINIMIZEEND => Event::Reopened(id),
             _ => Event::Uncloaked(id),
         });
     }

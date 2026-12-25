@@ -14,6 +14,7 @@ use crate::engine::{self, Job, Mode, Outcome};
 use crate::hotkey::Hotkey;
 use crate::logger;
 use crate::pinning::{self, PinError};
+use crate::restore::ShowState;
 use crate::scheduler::{Cooldown, LAST_PASS, Scheduler, Trigger};
 use crate::settings::model::Model;
 use crate::settings::ui::{Action, Shortcut};
@@ -41,6 +42,8 @@ const RELOAD_DELAY_MS: u32 = 300;
 /// Try again this much later when the user is dragging a window.
 const DRAG_DELAY_MS: u32 = 500;
 
+/// Enough for the animation when a minimized window opens.
+const REOPEN_DELAY_MS: u32 = 300;
 /// Pause between the checks of a restore the user asked for.
 const MANUAL_DELAY_MS: u32 = 500;
 /// At sign-in the taskbar may not be ready for the icon yet.
@@ -69,6 +72,13 @@ struct Summary {
     failed: BTreeSet<String>,
 }
 
+#[derive(Clone, Copy)]
+struct Launch {
+    pass: u8,
+    /// Opened again after being minimized, so the app itself is not new.
+    reopened: bool,
+}
+
 struct App {
     settings: Option<Settings>,
     /// The pins before the last change made in Settings.
@@ -86,8 +96,11 @@ struct App {
     config: Config,
     scheduler: Scheduler,
     cooldown: Cooldown,
-    /// Windows that just opened, with the number of the next check.
-    launches: HashMap<isize, u8>,
+    /// Windows that just opened and still have to be checked.
+    launches: HashMap<isize, Launch>,
+    /// Windows that got their place while minimized. Windows may scale them
+    /// when they open again, so they need a look then.
+    minimized: HashSet<isize>,
     /// Main windows in the order they were first seen.
     known: Vec<isize>,
     /// Apps already reported as running with higher privileges.
@@ -137,6 +150,7 @@ pub fn run() -> Result<(), String> {
         scheduler: Scheduler::default(),
         cooldown: Cooldown::default(),
         launches: HashMap::new(),
+        minimized: HashSet::new(),
         known: Vec::new(),
         denied: HashSet::new(),
         summary: Summary::default(),
@@ -205,6 +219,16 @@ impl App {
                 // Switching virtual desktops must not undo a manual move.
                 if !self.known.contains(&window) {
                     self.window_opened(window);
+                }
+            }
+            Event::Reopened(window) => {
+                if self.minimized.remove(&window) {
+                    let launch = Launch {
+                        pass: 1,
+                        reopened: true,
+                    };
+                    self.launches.insert(window, launch);
+                    self.events.set_timer(window as usize, REOPEN_DELAY_MS);
                 }
             }
             Event::Timer(id) => match id {
@@ -724,6 +748,7 @@ impl App {
     /// `None` when no profile fits the monitors.
     fn jobs(&mut self, monitors: &[Monitor]) -> Option<Vec<Job>> {
         self.known.retain(|&id| window::exists(id));
+        self.minimized.retain(|&id| window::exists(id));
         let windows = engine::main_windows(monitors, &self.known)
             .inspect_err(|e| logger::error!("{e}"))
             .unwrap_or_default();
@@ -745,7 +770,11 @@ impl App {
                 summary.failed.insert(name.into());
                 true
             }
-            Outcome::Moved => {
+            Outcome::Adjusted => false,
+            outcome @ (Outcome::Moved | Outcome::MovedMinimized) => {
+                if matches!(outcome, Outcome::MovedMinimized) {
+                    self.minimized.insert(job.hwnd.0 as isize);
+                }
                 self.cooldown.start(job.hwnd.0 as isize, Instant::now());
                 summary.moved.insert(job.hwnd.0 as isize);
                 false
@@ -789,7 +818,11 @@ impl App {
             .flat_map(|p| &p.pins)
             .any(wanted)
         {
-            self.launches.insert(id, 1);
+            let launch = Launch {
+                pass: 1,
+                reopened: false,
+            };
+            self.launches.insert(id, launch);
             self.events
                 .set_timer(id as usize, self.config.settings.launch_delay_ms);
         }
@@ -798,7 +831,7 @@ impl App {
     /// Places a window that just opened. A second check follows because apps
     /// often apply their own remembered position a moment later.
     fn launch_pass(&mut self, id: isize) {
-        let Some(pass) = self.launches.remove(&id) else {
+        let Some(launch) = self.launches.remove(&id) else {
             return;
         };
         // Unlocking restores everything, this window included.
@@ -806,7 +839,7 @@ impl App {
             return;
         }
         if window::is_dragging() {
-            self.launches.insert(id, pass);
+            self.launches.insert(id, launch);
             self.events.set_timer(id as usize, DRAG_DELAY_MS);
             return;
         }
@@ -815,13 +848,21 @@ impl App {
             .jobs(&monitors)
             .unwrap_or_default()
             .into_iter()
-            .find(|job| job.hwnd.0 as isize == id && job.restore_on_launch);
-        if let Some(job) = job {
+            .find(|job| job.hwnd.0 as isize == id && (launch.reopened || job.restore_on_launch));
+        if let Some(mut job) = job {
+            if launch.reopened && job.target.state == ShowState::Minimized {
+                // The user wants to see it now.
+                job.target.state = ShowState::Normal;
+            }
             self.run(&job, &monitors, Mode::Automatic, &mut Summary::default());
         }
-        let delay = self.config.settings.verify_delay_ms;
-        if pass == 1 && delay > 0 {
-            self.launches.insert(id, 2);
+        let delay = if launch.reopened {
+            REOPEN_DELAY_MS
+        } else {
+            self.config.settings.verify_delay_ms
+        };
+        if launch.pass == 1 && delay > 0 {
+            self.launches.insert(id, Launch { pass: 2, ..launch });
             self.events.set_timer(id as usize, delay);
         }
     }

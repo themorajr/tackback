@@ -182,7 +182,7 @@ fn step(job: &Job, monitors: &[Monitor], moves: u32, last: bool) -> Option<Resul
     let Job { name, target, .. } = job;
     let mode = if last { Mode::CheckOnly } else { Mode::Manual };
     match engine::run(job, monitors, mode) {
-        Outcome::Moved => None,
+        Outcome::Moved | Outcome::MovedMinimized | Outcome::Adjusted => None,
         Outcome::InPlace(p) => Some(Ok(format!(
             "{name} is in place after {moves} moves: frame {}, {}",
             p.frame(),

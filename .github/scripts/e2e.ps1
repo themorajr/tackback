@@ -155,9 +155,16 @@ try {
   Place 100, 100, 640, 480, minimized
   Place 30, 40, 600, 400
   Place 9000, 9000, 600, 400 -expected 1
-  [void] [E2E.Native]::ShowWindow((Get-Process notepad)[0].MainWindowHandle, 9)
+  $restore = 9
+  [void] [E2E.Native]::ShowWindow((Get-Process notepad)[0].MainWindowHandle, $restore)
   Start-Sleep 1
   Check ((NotepadFrame) -eq "30,40 600x400 normal") "a minimized window reopens where it was placed"
+
+  Place 50, 60, 600, 400, maximized
+  Place 80, 90, 620, 410, maximized
+  [void] [E2E.Native]::ShowWindow((Get-Process notepad)[0].MainWindowHandle, $restore)
+  Start-Sleep 1
+  Check ((NotepadFrame) -eq "80,90 620x410 normal") "a maximized window returns to the size it was given"
 
   Step "pin and restore"
   Place 60, 70, 640, 420
@@ -198,6 +205,16 @@ try {
   1..3 | ForEach-Object { Send $DISPLAYCHANGE; Start-Sleep -Milliseconds 200 }
   WaitFrame $pinned "restores after a display change"
   Start-Sleep 2
+
+  Place @($dragged + "minimized")
+  Send $DISPLAYCHANGE
+  WaitFrame "60,70 640x420 minimized" "a minimized window stays minimized"
+  Start-Sleep 2
+  # Stands in for the scaling Windows does on a monitor with another DPI.
+  Place 65, 75, 800, 525, minimized
+  [void] [E2E.Native]::ShowWindow((Get-Process notepad)[0].MainWindowHandle, $restore)
+  WaitFrame $pinned "and is put right when it opens again"
+  Start-Sleep 1
 
   Place $dragged
   Stop-Process -Name notepad -Force

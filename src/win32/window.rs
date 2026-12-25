@@ -1,5 +1,7 @@
 //! Reads top-level windows and moves them.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::fmt;
 
@@ -17,10 +19,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongW, GetWindowPlacement,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow,
     IsWindowVisible, IsZoomed, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SW_MAXIMIZE, SW_SHOWMINNOACTIVE,
-    SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-    SetWindowPlacement, SetWindowPos, ShowWindowAsync, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINDOWPLACEMENT, WPF_ASYNCWINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MINIMIZEBOX, WS_THICKFRAME,
+    SW_SHOWNA, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+    SWP_NOZORDER, SetWindowPlacement, SetWindowPos, ShowWindowAsync, USER_DEFAULT_SCREEN_DPI,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WPF_ASYNCWINDOWPLACEMENT,
+    WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MINIMIZEBOX,
+    WS_THICKFRAME,
 };
 use windows::core::{BOOL, Error, HRESULT, Owned, PWSTR};
 
@@ -145,6 +148,16 @@ fn placement(
         .then(|| dwm_attribute::<RECT>(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS).ok())
         .flatten()
         .and_then(|frame| FrameInsets::measure(&window, &frame.into()));
+    if let Some(insets) = measured {
+        let id = hwnd.0 as isize;
+        BORDERLESS.with_borrow_mut(|known| {
+            if insets == FrameInsets::default() {
+                known.insert(id);
+            } else {
+                known.remove(&id);
+            }
+        });
+    }
     let insets = measured.unwrap_or_else(|| {
         let dpi = normal_monitor.map_or(USER_DEFAULT_SCREEN_DPI, |monitor| monitor.dpi);
         estimate_insets(hwnd, style, dpi)
@@ -159,13 +172,19 @@ fn placement(
     })
 }
 
+thread_local! {
+    /// Windows seen without an invisible border while they were normal. Apps
+    /// that draw their own frame, such as LINE, still carry the resizable
+    /// style, so nothing tells them apart once they are minimized.
+    static BORDERLESS: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+}
+
 /// The resize border minus the one visible pixel, on every side but the top.
-/// Apps that draw their own frame and shadow, such as LINE, have no border even
-/// though they carry the resizable style.
 fn estimate_insets(hwnd: HWND, style: u32, dpi: u32) -> FrameInsets {
     let system_frame =
         dwm_attribute::<BOOL>(hwnd, DWMWA_NCRENDERING_ENABLED).is_ok_and(|on| on.as_bool());
-    if style & WS_THICKFRAME.0 == 0 || !system_frame {
+    let borderless = BORDERLESS.with_borrow(|known| known.contains(&(hwnd.0 as isize)));
+    if style & WS_THICKFRAME.0 == 0 || !system_frame || borderless {
         return FrameInsets::default();
     }
     let border = unsafe {
@@ -273,6 +292,22 @@ pub fn execute(hwnd: HWND, plan: &Plan) -> Result<(), MoveError> {
             if maximize {
                 show(hwnd, SW_MAXIMIZE)?;
             }
+        }
+        Plan::SetNormal {
+            window,
+            workspace_origin,
+        } => {
+            let placement = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                flags: WPF_ASYNCWINDOWPLACEMENT,
+                // Keeps the window as it is and does not take the focus.
+                showCmd: SW_SHOWNA.0 as u32,
+                rcNormalPosition: WorkspaceRect::from_screen(window, workspace_origin)
+                    .0
+                    .into(),
+                ..Default::default()
+            };
+            unsafe { SetWindowPlacement(hwnd, &placement) }?;
         }
         Plan::Minimize {
             window,

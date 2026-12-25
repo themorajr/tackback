@@ -6,8 +6,6 @@ several monitors and pulls them back after sleep, lock or reboot.
 A position is saved only when you explicitly pin a window. Dragging, resizing or closing
 a window never changes a saved position.
 
-> Work in progress. The settings window comes next.
-
 ## Build
 
 Needs Rust 1.85 or newer with the MSVC toolchain and a Windows SDK.
@@ -18,13 +16,14 @@ cargo build --release
 
 ## Use it
 
-Start `tackback.exe`. It sits in the tray and has no window.
+Start `tackback.exe`. It lives in the tray. Click the icon, or start it again, to open its
+window. The window lists what is pinned and where, and has every setting most people need.
 
-- **Pin:** put a window where you want it, then press `Ctrl+Alt+Shift+P`, or click the tray
-  icon and pick the pin item. It names the app it will pin.
-- **Restore now:** `Ctrl+Alt+Shift+R`, or the tray menu.
-- **Pause:** turn off automatic restore in the tray menu. The icon turns grey.
-- **Start with Windows:** also in the tray menu. It needs no administrator rights.
+- **Pin:** put a window where you want it, then press `Ctrl+Alt+Shift+P`, or pick it from the
+  list in the window. The tray menu can pin the topmost window, which it names.
+- **Restore now:** `Ctrl+Alt+Shift+R`, the window, or the tray menu.
+- **Pause:** turn off automatic restore. The icon turns grey.
+- **Unpin:** the bin next to an app. You can undo it for a few seconds.
 
 It restores after unlock, wake-up, a display change, and when a pinned app opens its window.
 It waits for events and never polls. The log is in `%APPDATA%\tackback\logs`.

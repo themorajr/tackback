@@ -24,29 +24,32 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, FindWindowW, GA_ROOT, GetAncestor, KillTimer, MSG,
-    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC,
-    PBT_POWERSETTINGCHANGE, PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT, RegisterClassW,
-    RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE,
-    WM_HOTKEY, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
-    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    AllowSetForegroundWindow, CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, FindWindowW,
+    GA_ROOT, GetAncestor, GetWindowThreadProcessId, KillTimer, MSG, MWMO_INPUTAVAILABLE,
+    MsgWaitForMultipleObjectsEx, OBJID_WINDOW, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE,
+    PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW,
+    SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY, WM_POWERBROADCAST,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 use windows::core::{PCWSTR, w};
 
+use super::settings_window::WindowEvent;
 use crate::hotkey::Hotkey;
 use crate::logger;
 use crate::scheduler::Trigger;
 
 /// Sent by the tray icon.
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
+/// Sent by a second tackback, see [`open_running`].
+const OPEN_MESSAGE: u32 = WM_APP + 2;
 /// The icon was activated with the keyboard. Missing from the metadata.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 const CLASS: PCWSTR = w!("tackback.events");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     System(Trigger),
     /// A top-level window became visible.
@@ -57,8 +60,11 @@ pub enum Event {
     Timer(usize),
     /// Something changed in the config folder.
     FolderChanged,
-    /// The tray icon was clicked, at this screen position.
-    TrayClicked(i32, i32),
+    /// The tray icon was clicked, or tackback was started a second time.
+    OpenSettings,
+    /// The tray menu was asked for, at this screen position.
+    TrayMenu(i32, i32),
+    Settings(WindowEvent),
     /// Explorer started again and lost the tray icon.
     TaskbarCreated,
     /// A menu item was picked.
@@ -233,14 +239,16 @@ unsafe extern "system" fn window_proc(
             push(Event::Timer(wparam.0));
         }
         TRAY_MESSAGE => match lparam.0 as u32 & 0xFFFF {
-            WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT => {
+            NIN_SELECT | NIN_KEYSELECT => push(Event::OpenSettings),
+            WM_CONTEXTMENU => {
                 // Signed, because monitors can lie left of or above the primary.
                 let x = i32::from(wparam.0 as i16);
                 let y = i32::from((wparam.0 >> 16) as i16);
-                push(Event::TrayClicked(x, y));
+                push(Event::TrayMenu(x, y));
             }
             _ => {}
         },
+        OPEN_MESSAGE => push(Event::OpenSettings),
         WM_COMMAND => push(Event::Command(wparam.0 as u16)),
         WM_HOTKEY => push(Event::Hotkey(wparam.0 as i32)),
         _ if message != 0 && message == TASKBAR_CREATED.get() => push(Event::TaskbarCreated),
@@ -300,6 +308,22 @@ pub fn run_loop(
                 DispatchMessageW(&message);
             }
         }
+    }
+}
+
+/// Asks a running tackback to show its Settings window. Returns false when
+/// there is none.
+pub fn open_running() -> bool {
+    let Ok(hwnd) = (unsafe { FindWindowW(CLASS, None) }) else {
+        return false;
+    };
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // The user just started this process, so it may take the focus. Pass
+        // that right on, or the window would open behind others.
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(Some(hwnd), OPEN_MESSAGE, WPARAM(0), LPARAM(0)).is_ok()
     }
 }
 

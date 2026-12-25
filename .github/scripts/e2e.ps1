@@ -25,6 +25,13 @@ public static extern void keybd_event(byte key, byte scan, uint flags, System.In
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 public static extern uint RegisterWindowMessageW(string name);
 [DllImport("user32.dll")]
+public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")]
+public static extern void mouse_event(uint flags, int x, int y, int data, System.IntPtr extra);
+public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")]
+public static extern bool GetWindowRect(System.IntPtr window, out Rect rect);
+[DllImport("user32.dll")]
 public static extern bool RegisterHotKey(System.IntPtr window, int id, uint modifiers, uint key);
 '@
 
@@ -70,12 +77,13 @@ function Press([byte[]] $keys) {
   foreach ($key in $keys) { [E2E.Native]::keybd_event($key, 0, 2, 0) }
   Start-Sleep -Milliseconds 300
 }
-function FocusNotepad {
+function Focus($window) {
   # Windows lets a process change the focus right after an Alt key press.
   Press 0x12
-  [void] [E2E.Native]::SetForegroundWindow((Get-Process notepad)[0].MainWindowHandle)
+  [void] [E2E.Native]::SetForegroundWindow($window)
   Start-Sleep -Milliseconds 500
 }
+function FocusNotepad { Focus (Get-Process notepad)[0].MainWindowHandle }
 function Screenshot($name) {
   $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
@@ -83,6 +91,39 @@ function Screenshot($name) {
   $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
   $image.Save("$Shots/$name.png")
 }
+function SettingsArea {
+  $window = [E2E.Native]::FindWindowW("tackback.settings", [NullString]::Value)
+  if ($window -eq 0) { return }
+  $area = [E2E.Native+Rect]::new()
+  [void] [E2E.Native]::GetWindowRect($window, [ref] $area)
+  $area
+}
+function OpenSettings {
+  $second = Start-Process $Exe -PassThru -Wait
+  Check ($second.ExitCode -eq 0) "a second start hands over to the first"
+  foreach ($i in 1..20) { if (SettingsArea) { break }; Start-Sleep -Milliseconds 250 }
+  Check (SettingsArea) "the settings window opens"
+  # A script may not pass on the focus the way Explorer does.
+  Focus ([E2E.Native]::FindWindowW("tackback.settings", [NullString]::Value))
+  Start-Sleep -Milliseconds 700
+}
+# Clicks inside the settings window. The runner has a scale of 100%.
+function Click($x, $y) {
+  $area = SettingsArea
+  [void] [E2E.Native]::SetCursorPos($area.Left + $x, $area.Top + $y)
+  Start-Sleep -Milliseconds 150
+  [E2E.Native]::mouse_event(2, 0, 0, 0, 0)
+  [E2E.Native]::mouse_event(4, 0, 0, 0, 0)
+  Start-Sleep -Milliseconds 400
+}
+function ShootSettings($name) {
+  $area = SettingsArea
+  $image = [System.Drawing.Bitmap]::new($area.Right - $area.Left, $area.Bottom - $area.Top)
+  $graphics = [System.Drawing.Graphics]::FromImage($image)
+  $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $image.Size)
+  $image.Save("$Shots/settings-$name.png")
+}
+function ConfigHas($pattern, $message) { Check (Select-String $pattern $config -Quiet) $message }
 function WaitLog($text, $count, $message) {
   foreach ($i in 1..20) {
     if (@(Select-String $text $log).Count -ge $count) { Write-Host "ok: $message"; return }
@@ -139,8 +180,6 @@ try {
   Place $dragged
   $app = Start-Process $Exe -PassThru
   WaitFrame $pinned "restores at startup"
-  $second = Start-Process $Exe -PassThru -Wait
-  Check ($second.ExitCode -eq 1) "a second copy refuses to run"
   Start-Sleep 2
 
   Place $dragged
@@ -216,6 +255,60 @@ try {
   Send $COMMAND 4
   Start-Sleep 1
   Check (-not (Get-ItemProperty $run).tackback) "no longer starts with Windows"
+
+  Step "settings"
+  OpenSettings
+  $area = SettingsArea
+  Check (($area.Right - $area.Left) -eq 480) "it is 480 pixels wide"
+  $height = $area.Bottom - $area.Top
+  ShootSettings "home"
+  Click 434 ($height - 122)
+  ConfigHas "auto_restore = false" "the switch pauses"
+  Click 434 ($height - 122)
+  ConfigHas "auto_restore = true" "and resumes"
+  Click 388 258
+  ConfigHas "enabled = false" "a pin can be turned off"
+  Click 388 258
+  ConfigHas "enabled = true" "and on again"
+  Click 442 258
+  Check (-not (Select-String "notepad.exe" $config -Quiet)) "a pin can be removed"
+  ShootSettings "unpinned"
+  Click 382 ($height - 38)
+  ConfigHas "notepad.exe" "and brought back with undo"
+  Place 90, 80, 520, 320
+  Click 130 ($height - 186)
+  ShootSettings "pick"
+  foreach ($i in 0..3) {
+    if (Select-String "notepad.exe pinned at 90,80 520x320" $log -Quiet) { break }
+    if ($i) { Click 130 ($height - 186) }
+    Click 200 (160 + 60 * $i)
+  }
+  ConfigHas "width = 520" "a window can be picked from the list"
+  ShootSettings "picked"
+  Start-Sleep 6 # until the message no longer covers the button
+  Click 240 ($height - 34)
+  Click 368 130
+  ShootSettings "advanced"
+  Press $CTRL, $ALT, 0x4B
+  ConfigHas 'pin = "Ctrl\+Alt\+K"' "a new shortcut is saved"
+  Click 436 265
+  ConfigHas "restore_delay_ms = 1100" "the delay can be changed"
+  Press 0x1B
+  Press 0x09
+  ShootSettings "keyboard"
+  Press 0x1B
+  Start-Sleep -Milliseconds 500
+  Check (-not (SettingsArea)) "Esc closes it"
+  Check (-not $app.HasExited) "tackback keeps running"
+  $theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+  New-Item $theme -Force -ErrorAction Ignore | Out-Null
+  Set-ItemProperty $theme AppsUseLightTheme 0
+  OpenSettings
+  ShootSettings "dark"
+  Click 457 20
+  Check (-not (SettingsArea)) "the close button closes it"
+  Set-Content $config $fast -NoNewline
+  Start-Sleep 1
 
   Step "live config"
   Check ([E2E.Native]::RegisterHotKey(0, 1, 6, 0x7B)) "the script holds Ctrl+Shift+F12"

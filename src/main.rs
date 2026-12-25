@@ -18,6 +18,7 @@ mod matcher;
 mod pinning;
 mod restore;
 mod scheduler;
+mod settings;
 mod text;
 mod topology;
 mod tray;

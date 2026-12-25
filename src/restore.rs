@@ -1,0 +1,230 @@
+//! Decides how to bring one window to its target. The decision is pure; the
+//! Win32 calls that carry it out are in `win32::window`.
+
+use std::str::FromStr;
+
+use crate::geometry::{FrameInsets, Rect};
+use crate::topology::{Monitor, monitor_at};
+
+/// Edges this close to the target count as already in place.
+pub const TOLERANCE_PX: i32 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShowState {
+    Normal,
+    Maximized,
+    Minimized,
+}
+
+impl ShowState {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Maximized => "maximized",
+            Self::Minimized => "minimized",
+        }
+    }
+}
+
+impl FromStr for ShowState {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        [Self::Normal, Self::Maximized, Self::Minimized]
+            .into_iter()
+            .find(|state| state.label().eq_ignore_ascii_case(s))
+            .ok_or(())
+    }
+}
+
+/// Where a window should be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// The frame the user sees, without invisible borders. For a maximized
+    /// window this is the restored size, and its centre picks the monitor.
+    pub frame: Rect,
+    pub state: ShowState,
+}
+
+/// Where a window is now.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub state: ShowState,
+    /// `GetWindowRect`, invisible borders included.
+    pub window: Rect,
+    pub insets: FrameInsets,
+    /// The restored window rectangle, in screen coordinates.
+    pub normal: Rect,
+    /// A minimized window that would come back maximized.
+    pub restores_maximized: bool,
+}
+
+impl Placement {
+    pub const fn frame(&self) -> Rect {
+        self.insets.shrink(&self.window)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    AlreadyThere,
+    /// The target is not on any connected monitor, so leave the window alone.
+    OffScreen,
+    Move {
+        /// Leave the maximized state first, or the window cannot change monitor.
+        unmaximize: bool,
+        window: Rect,
+        maximize: bool,
+    },
+    /// Keep the window minimized, or minimize it, and set where it reopens.
+    Minimize {
+        window: Rect,
+        restores_maximized: bool,
+        workspace_origin: (i32, i32),
+    },
+}
+
+pub fn plan(current: &Placement, target: &Target, monitors: &[Monitor]) -> Plan {
+    let Some(target_monitor) = monitor_at(monitors, target.frame.center()) else {
+        return Plan::OffScreen;
+    };
+    let window = current.insets.expand(&target.frame);
+    let maximize = target.state == ShowState::Maximized;
+
+    match (current.state, target.state) {
+        // A window the user minimized is never popped open, it only gets the
+        // right place to reopen at.
+        (ShowState::Minimized, _) | (_, ShowState::Minimized) => {
+            if current.state == ShowState::Minimized
+                && current.normal.close_to(&window, TOLERANCE_PX)
+                && current.restores_maximized == maximize
+            {
+                return Plan::AlreadyThere;
+            }
+            Plan::Minimize {
+                window,
+                restores_maximized: maximize,
+                workspace_origin: monitors[target_monitor].workspace_origin(),
+            }
+        }
+        (ShowState::Maximized, ShowState::Maximized)
+            if monitor_at(monitors, current.window.center()) == Some(target_monitor) =>
+        {
+            Plan::AlreadyThere
+        }
+        (ShowState::Normal, ShowState::Normal)
+            if current.frame().close_to(&target.frame, TOLERANCE_PX) =>
+        {
+            Plan::AlreadyThere
+        }
+        (state, _) => Plan::Move {
+            unmaximize: state == ShowState::Maximized,
+            window,
+            maximize,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::topology::tests::three_monitors;
+
+    const INSETS: FrameInsets = FrameInsets {
+        left: 7,
+        top: 0,
+        right: 7,
+        bottom: 7,
+    };
+    const ON_PORTRAIT: Rect = Rect::from_xywh(2560, 289, 1080, 1200);
+
+    fn at(frame: Rect, state: ShowState) -> Placement {
+        let window = INSETS.expand(&frame);
+        Placement {
+            state,
+            window,
+            insets: INSETS,
+            normal: window,
+            restores_maximized: false,
+        }
+    }
+
+    fn target(state: ShowState) -> Target {
+        Target {
+            frame: ON_PORTRAIT,
+            state,
+        }
+    }
+
+    #[test]
+    fn leaves_a_window_that_is_in_place() {
+        let mut frame = ON_PORTRAIT;
+        frame.left += 2;
+        let current = at(frame, ShowState::Normal);
+        let plan = plan(&current, &target(ShowState::Normal), &three_monitors());
+        assert_eq!(plan, Plan::AlreadyThere);
+    }
+
+    #[test]
+    fn moves_with_borders_added() {
+        let current = at(Rect::from_xywh(0, 0, 500, 500), ShowState::Normal);
+        assert_eq!(
+            plan(&current, &target(ShowState::Normal), &three_monitors()),
+            Plan::Move {
+                unmaximize: false,
+                window: Rect::from_xywh(2553, 289, 1094, 1207),
+                maximize: false,
+            }
+        );
+    }
+
+    #[test]
+    fn maximized_on_the_wrong_monitor_is_restored_first() {
+        let current = at(Rect::from_xywh(0, 0, 2560, 1380), ShowState::Maximized);
+        assert_eq!(
+            plan(&current, &target(ShowState::Maximized), &three_monitors()),
+            Plan::Move {
+                unmaximize: true,
+                window: INSETS.expand(&ON_PORTRAIT),
+                maximize: true,
+            }
+        );
+    }
+
+    #[test]
+    fn maximized_on_the_right_monitor_is_left_alone() {
+        let current = at(Rect::from_xywh(2560, 289, 1080, 1920), ShowState::Maximized);
+        assert_eq!(
+            plan(&current, &target(ShowState::Maximized), &three_monitors()),
+            Plan::AlreadyThere
+        );
+    }
+
+    #[test]
+    fn minimized_window_stays_minimized() {
+        let current = at(Rect::from_xywh(0, 0, 500, 500), ShowState::Minimized);
+        assert_eq!(
+            plan(&current, &target(ShowState::Maximized), &three_monitors()),
+            Plan::Minimize {
+                window: INSETS.expand(&ON_PORTRAIT),
+                restores_maximized: true,
+                workspace_origin: (0, 0),
+            }
+        );
+        let settled = at(ON_PORTRAIT, ShowState::Minimized);
+        assert_eq!(
+            plan(&settled, &target(ShowState::Normal), &three_monitors()),
+            Plan::AlreadyThere
+        );
+    }
+
+    #[test]
+    fn never_moves_to_a_missing_monitor() {
+        let only_primary = &three_monitors()[..1];
+        let current = at(Rect::from_xywh(0, 0, 500, 500), ShowState::Normal);
+        assert_eq!(
+            plan(&current, &target(ShowState::Normal), only_primary),
+            Plan::OffScreen
+        );
+    }
+}

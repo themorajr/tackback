@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $exe = "target/release/tackback.exe"
+          "{0:N0} bytes" -f (Get-Item $exe).Length
+          & $exe --list-windows | Tee-Object -Variable out
+          if ($LASTEXITCODE -ne 0 -or "$out" -notmatch "MONITORS") { exit 1 }

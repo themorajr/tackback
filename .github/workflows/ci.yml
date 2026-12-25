@@ -45,3 +45,36 @@ jobs:
           Place 30, 40, 600, 400
           Place 9000, 9000, 600, 400 -expected 1
           & $exe --list-windows | Out-String -Stream | Select-String "notepad.exe  \[" -Context 0, 7
+      - name: Pin and restore a real window
+        shell: pwsh
+        run: |
+          $exe = "target/release/tackback.exe"
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP "appdata"
+          if (-not (Get-Process notepad -ErrorAction Ignore)) { Start-Process notepad.exe; Start-Sleep 3 }
+          function Run([string[]] $arguments) {
+            $text = & $exe @arguments 2>&1 | Out-String
+            Write-Host $text
+            if ($LASTEXITCODE -ne 0) { throw "$arguments returned $LASTEXITCODE" }
+            $text
+          }
+          # The step above leaves the window minimized. Open it again.
+          Add-Type -Name Native -Namespace Ci -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int command);'
+          [void] [Ci.Native]::ShowWindow((Get-Process notepad)[0].MainWindowHandle, 9)
+          Start-Sleep 1
+
+          Run --place, notepad.exe, 60, 70, 640, 420 | Out-Null
+          Run --pin, notepad.exe | Out-Null
+          $config = "$env:APPDATA/tackback/config.toml"
+          $saved = Get-Content $config -Raw
+          Write-Host $saved
+
+          # A drag, then a restore: the pinned place wins and the file is untouched.
+          Run --place, notepad.exe, 200, 150, 500, 300 | Out-Null
+          if ((Run --restore) -notmatch "frame 60,70 640x420, normal") { throw "not restored" }
+          if ((Get-Content $config -Raw) -ne $saved) { throw "restore changed the config" }
+
+          # Pinning again moves the same pin.
+          Run --place, notepad.exe, 200, 150, 500, 300 | Out-Null
+          Run --pin, notepad.exe | Out-Null
+          if ((Select-String "exe_name" $config).Count -ne 1) { throw "duplicate pin" }
+          if (-not (Test-Path "$config.bak")) { throw "no backup" }

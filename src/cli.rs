@@ -12,6 +12,8 @@ tackback - tacks app windows in place
   --all                   with --list-windows: include hidden windows
   --place EXE X Y WIDTH HEIGHT [normal|maximized|minimized]
                           move an app's main window once, saves nothing
+  --pin EXE               save where an app's main window is now
+  --restore               move every pinned window back to its saved place
   --log-file PATH         write the output and the log to PATH
   --help                  show this text";
 
@@ -20,6 +22,8 @@ pub enum Command {
     Help,
     ListWindows { all: bool },
     Place { exe_name: String, target: Target },
+    Pin { exe_name: String },
+    Restore,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,15 +34,21 @@ pub struct Args {
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = args.into_iter().peekable();
-    let mut list = false;
+    let mut command = None;
     let mut all = false;
-    let mut place = None;
     let mut log_file = None;
 
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--list-windows" => list = true,
-            "--all" => all = true,
+        let next = match arg.as_str() {
+            "--list-windows" => Command::ListWindows { all: false },
+            "--restore" => Command::Restore,
+            "--pin" => Command::Pin {
+                exe_name: args.next().ok_or("--pin needs an exe name")?,
+            },
+            "--all" => {
+                all = true;
+                continue;
+            }
             "--place" => {
                 let exe_name = args.next().ok_or("--place needs an exe name")?;
                 let mut number = |name: &str| -> Result<i32, String> {
@@ -62,10 +72,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     None => ShowState::Normal,
                 };
                 let frame = Rect::from_xywh(x, y, width, height);
-                place = Some((exe_name, Target { frame, state }));
+                let target = Target { frame, state };
+                Command::Place { exe_name, target }
             }
             "--log-file" => {
                 log_file = Some(args.next().ok_or("--log-file needs a path")?.into());
+                continue;
             }
             "--help" | "-h" => {
                 return Ok(Args {
@@ -74,15 +86,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 });
             }
             other => return Err(format!("unknown argument: {other}")),
+        };
+        if command.replace(next).is_some() {
+            return Err("give one command at a time".into());
         }
     }
 
-    let command = match (list, place) {
-        (true, Some(_)) => return Err("use either --list-windows or --place".into()),
-        (true, None) => Command::ListWindows { all },
-        (false, Some((exe_name, target))) => Command::Place { exe_name, target },
-        (false, None) => Command::Help,
-    };
+    let mut command = command.unwrap_or(Command::Help);
+    if let Command::ListWindows { all: shown } = &mut command {
+        *shown = all;
+    }
     Ok(Args { command, log_file })
 }
 
@@ -137,9 +150,20 @@ mod tests {
             "--place a.exe 0 0 10 10 sideways",
             "--log-file",
             "--list-windows --place a.exe 0 0 10 10",
+            "--pin",
+            "--pin a.exe --restore",
         ] {
             assert!(parse_line(line).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn pin_and_restore() {
+        let pin = Command::Pin {
+            exe_name: "LINE.exe".into(),
+        };
+        assert_eq!(parse_line("--pin LINE.exe").unwrap().command, pin);
+        assert_eq!(parse_line("--restore").unwrap().command, Command::Restore);
     }
 
     #[test]

@@ -3,13 +3,16 @@
 
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::geometry::{FrameInsets, Rect};
 use crate::topology::{Monitor, monitor_at};
 
 /// Edges this close to the target count as already in place.
 pub const TOLERANCE_PX: i32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ShowState {
     Normal,
     Maximized,
@@ -129,6 +132,23 @@ pub fn plan(current: &Placement, target: &Target, monitors: &[Monitor]) -> Plan 
     }
 }
 
+/// The target that describes where a window is now, for pinning it. `None` when
+/// it is on no monitor.
+pub fn capture(current: &Placement, monitors: &[Monitor]) -> Option<Target> {
+    let state = current.state;
+    let mut frame = current.frame();
+    if state == ShowState::Maximized {
+        // Save the restored size. Windows may still have it on the monitor the
+        // window came from, so centre it on the one it is maximized on.
+        let monitor = monitor_at(monitors, current.window.center())?;
+        frame = current.insets.shrink(&current.normal);
+        if monitor_at(monitors, frame.center()) != Some(monitor) {
+            frame = frame.centered_in(&monitors[monitor].work);
+        }
+    }
+    monitor_at(monitors, frame.center()).map(|_| Target { frame, state })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +250,45 @@ mod tests {
             plan(&current, &target(ShowState::Normal), only_primary),
             Plan::OffScreen
         );
+    }
+
+    #[test]
+    fn captures_what_plan_calls_in_place() {
+        let monitors = three_monitors();
+        for state in [
+            ShowState::Normal,
+            ShowState::Maximized,
+            ShowState::Minimized,
+        ] {
+            let current = at(ON_PORTRAIT, state);
+            let target = capture(&current, &monitors).unwrap();
+            assert_eq!(
+                target,
+                Target {
+                    frame: ON_PORTRAIT,
+                    state
+                }
+            );
+            assert_eq!(plan(&current, &target, &monitors), Plan::AlreadyThere);
+        }
+    }
+
+    #[test]
+    fn captures_the_monitor_a_window_is_maximized_on() {
+        let monitors = three_monitors();
+        let mut current = at(
+            Rect::from_xywh(-1920, 361, 1920, 1080),
+            ShowState::Maximized,
+        );
+        current.normal = INSETS.expand(&Rect::from_xywh(100, 100, 2200, 800));
+        let target = capture(&current, &monitors).unwrap();
+        assert_eq!(target.frame, Rect::from_xywh(-1920, 501, 1920, 800));
+        assert_eq!(plan(&current, &target, &monitors), Plan::AlreadyThere);
+    }
+
+    #[test]
+    fn does_not_capture_an_off_screen_window() {
+        let current = at(Rect::from_xywh(9000, 0, 500, 500), ShowState::Normal);
+        assert_eq!(capture(&current, &three_monitors()), None);
     }
 }

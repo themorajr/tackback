@@ -337,11 +337,6 @@ try {
   if (Test-Path $log) { Write-Host "`n-- log"; Get-Content $log | Out-Host }
   throw
 } finally {
-  # TEMPORARY
-  Get-ChildItem $Shots | ForEach-Object {
-    $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
-    for ($i = 0; $i -lt $text.Length; $i += 4000) { Write-Host "PNG $($_.Name) $($text.Substring($i, [Math]::Min(4000, $text.Length - $i)))" }
-  }
   Stop-Process -Name tackback, notepad -Force -ErrorAction Ignore
 }
 Write-Host "`nall checks passed"

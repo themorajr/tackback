@@ -443,9 +443,14 @@ impl Painter<'_> {
         } else {
             self.colors.ink
         };
-        // Outside the control where there is room, inside where there is not.
-        let inside = on_toast || spot.control.is_in_list() || spot.area.y < TITLE_BAR;
-        let ring = spot.area.grow(if inside { -2.0 } else { 4.0 });
+        // Around the control as far as there is room, or just inside it.
+        let edge = match spot.control {
+            Control::Enabled(_) | Control::Unpin(_) => 2.0,
+            Control::Window(_) | Control::Minimize | Control::Close => -2.0,
+            _ if on_toast => -2.0,
+            _ => 4.0,
+        };
+        let ring = spot.area.grow(edge);
         let clip = spot.control.is_in_list();
         if clip {
             let list = self.scene.list;

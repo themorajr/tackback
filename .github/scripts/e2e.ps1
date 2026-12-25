@@ -53,7 +53,7 @@ function StartNotepad {
   throw "Notepad did not open"
 }
 function Send([uint32] $message, [int] $w = 0) {
-  $window = [E2E.Native]::FindWindowW("tackback.events", $null)
+  $window = [E2E.Native]::FindWindowW("tackback.events", [NullString]::Value)
   if ($window -eq 0) { throw "the background app has no window" }
   [void] [E2E.Native]::PostMessageW($window, $message, $w, 0)
 }

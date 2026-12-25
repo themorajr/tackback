@@ -20,11 +20,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, HICON, HTCAPTION,
     HTCLIENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IsIconic, IsWindowVisible, LoadCursorW,
-    RegisterClassW, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WHEEL_DELTA, WINDOW_EX_STYLE,
-    WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
+    RegisterClassW, SC_KEYMENU, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WHEEL_DELTA,
+    WINDOW_EX_STYLE, WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_PAINT, WM_SETICON, WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+    WNDCLASSW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
 };
 use windows::core::{PCWSTR, w};
 
@@ -263,7 +264,7 @@ unsafe extern "system" fn window_proc(
     let default = || unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     match message {
         // No system frame: the whole window is ours to draw.
-        WM_NCCALCSIZE if wparam.0 != 0 => {}
+        WM_NCCALCSIZE => {}
         // -1 keeps the old system title bar from being drawn over it.
         WM_NCACTIVATE => return unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) },
         WM_NCHITTEST => {
@@ -341,6 +342,8 @@ unsafe extern "system" fn window_proc(
         }
         // Without this Windows beeps at Alt with a letter.
         WM_SYSCHAR if RECORDING.get() => {}
+        // Alt alone would wait for a menu this window does not have.
+        WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_KEYMENU && lparam.0 == 0 => {}
         WM_CLOSE => push(Event::Settings(WindowEvent::Close)),
         _ => return default(),
     }

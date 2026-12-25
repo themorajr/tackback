@@ -77,12 +77,13 @@ function Press([byte[]] $keys) {
   foreach ($key in $keys) { [E2E.Native]::keybd_event($key, 0, 2, 0) }
   Start-Sleep -Milliseconds 300
 }
-function FocusNotepad {
+function Focus($window) {
   # Windows lets a process change the focus right after an Alt key press.
   Press 0x12
-  [void] [E2E.Native]::SetForegroundWindow((Get-Process notepad)[0].MainWindowHandle)
+  [void] [E2E.Native]::SetForegroundWindow($window)
   Start-Sleep -Milliseconds 500
 }
+function FocusNotepad { Focus (Get-Process notepad)[0].MainWindowHandle }
 function Screenshot($name) {
   $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $image = [System.Drawing.Bitmap]::new($area.Width, $area.Height)
@@ -102,6 +103,8 @@ function OpenSettings {
   Check ($second.ExitCode -eq 0) "a second start hands over to the first"
   foreach ($i in 1..20) { if (SettingsArea) { break }; Start-Sleep -Milliseconds 250 }
   Check (SettingsArea) "the settings window opens"
+  # A script may not pass on the focus the way Explorer does.
+  Focus ([E2E.Native]::FindWindowW("tackback.settings", [NullString]::Value))
   Start-Sleep -Milliseconds 700
 }
 # Clicks inside the settings window. The runner has a scale of 100%.

@@ -8,22 +8,35 @@ use crate::restore::{ShowState, Target};
 pub const USAGE: &str = "\
 tackback - tacks app windows in place
 
+Without arguments it runs in the background and restores pinned windows.
+
   --list-windows          list the open windows and the monitors
   --all                   with --list-windows: include hidden windows
   --place EXE X Y WIDTH HEIGHT [normal|maximized|minimized]
                           move an app's main window once, saves nothing
   --pin EXE               save where an app's main window is now
   --restore               move every pinned window back to its saved place
+  --quit                  stop the tackback that runs in the background
   --log-file PATH         write the output and the log to PATH
   --help                  show this text";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Run in the background.
+    Run,
     Help,
-    ListWindows { all: bool },
-    Place { exe_name: String, target: Target },
-    Pin { exe_name: String },
+    ListWindows {
+        all: bool,
+    },
+    Place {
+        exe_name: String,
+        target: Target,
+    },
+    Pin {
+        exe_name: String,
+    },
     Restore,
+    Quit,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +55,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         let next = match arg.as_str() {
             "--list-windows" => Command::ListWindows { all: false },
             "--restore" => Command::Restore,
+            "--quit" => Command::Quit,
             "--pin" => Command::Pin {
                 exe_name: args.next().ok_or("--pin needs an exe name")?,
             },
@@ -92,7 +106,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         }
     }
 
-    let mut command = command.unwrap_or(Command::Help);
+    let mut command = command.unwrap_or(Command::Run);
     if let Command::ListWindows { all: shown } = &mut command {
         *shown = all;
     }
@@ -167,7 +181,8 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_shows_help() {
-        assert_eq!(parse_line("").unwrap().command, Command::Help);
+    fn no_arguments_runs_in_the_background() {
+        assert_eq!(parse_line("").unwrap().command, Command::Run);
+        assert_eq!(parse_line("--help").unwrap().command, Command::Help);
     }
 }

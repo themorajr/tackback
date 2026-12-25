@@ -37,10 +37,12 @@ impl Level {
     }
 }
 
-/// `%APPDATA%\tackback\tackback.log`
+/// `%APPDATA%\tackback\logs\tackback.log`. In a folder of its own, so writing to
+/// it does not look like a change to the config next to it.
 pub fn default_path() -> Option<PathBuf> {
     let app_data = std::env::var_os("APPDATA")?;
-    Some(Path::new(&app_data).join("tackback").join("tackback.log"))
+    let folder = Path::new(&app_data).join("tackback").join("logs");
+    Some(folder.join("tackback.log"))
 }
 
 pub fn init(path: &Path) -> io::Result<()> {

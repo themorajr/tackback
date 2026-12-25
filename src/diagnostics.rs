@@ -4,14 +4,13 @@ use std::fmt::Write;
 use std::thread::sleep;
 use std::time::Duration;
 
-use windows::Win32::Foundation::HWND;
-
 use crate::config::{self, Pinned};
+use crate::engine::{self, Job, Mode, Outcome};
 use crate::logger;
-use crate::matcher::{WindowKind, assign, classify};
-use crate::restore::{Plan, Target, capture, plan};
+use crate::matcher::{WindowKind, classify};
+use crate::restore::{Target, capture};
 use crate::topology::{Monitor, monitor_at};
-use crate::win32::window::{WindowInfo, enumerate, execute, inspect};
+use crate::win32::window::{WindowInfo, enumerate};
 use crate::win32::{local_datetime, local_timestamp, monitor};
 
 /// A report of the monitors and windows, for finding an app's class and title.
@@ -93,12 +92,13 @@ fn describe(out: &mut String, kind: WindowKind, w: &WindowInfo, monitors: &[Moni
 /// Moves an app's main window, then checks where it really ended up.
 pub fn place(exe_name: &str, target: &Target) -> Result<String, String> {
     let monitors = monitor::enumerate();
-    let windows = main_windows(&monitors)?;
+    let windows = engine::main_windows(&monitors, &[])?;
     let window = find(&windows, exe_name)?;
     let job = Job {
         name: exe_name.to_string(),
         hwnd: window.hwnd,
         target: *target,
+        restore_on_launch: false,
     };
     report(settle(&[job], &monitors))
 }
@@ -109,7 +109,7 @@ pub fn pin(exe_name: &str) -> Result<String, String> {
     let path = config::default_path().ok_or("%APPDATA% is not set")?;
     let mut config = config::load(&path)?;
     let monitors = monitor::enumerate();
-    let windows = main_windows(&monitors)?;
+    let windows = engine::main_windows(&monitors, &[])?;
     let window = find(&windows, exe_name)?;
     let target = capture(&window.placement, &monitors)
         .ok_or_else(|| format!("{exe_name} is not on any monitor, so it was not pinned"))?;
@@ -144,16 +144,8 @@ pub fn restore() -> Result<String, String> {
         return Ok("nothing is pinned for the current monitors, so nothing moved\n".into());
     };
 
-    let windows = main_windows(&monitors)?;
-    let subjects: Vec<_> = windows.iter().map(WindowInfo::subject).collect();
-    let jobs: Vec<Job> = assign(&profile.pins, &subjects)
-        .into_iter()
-        .map(|(p, w)| Job {
-            name: profile.pins[p].exe_name.clone(),
-            hwnd: windows[w].hwnd,
-            target: profile.pins[p].target(),
-        })
-        .collect();
+    let windows = engine::main_windows(&monitors, &[])?;
+    let jobs = engine::jobs(profile, &windows);
     logger::debug!("{} pins, {} open windows", profile.pins.len(), jobs.len());
     if jobs.is_empty() {
         return Ok("no pinned app has a window open\n".into());
@@ -161,25 +153,11 @@ pub fn restore() -> Result<String, String> {
     report(settle(&jobs, &monitors))
 }
 
-/// Main windows, the largest first. An app's popouts are usually smaller.
-fn main_windows(monitors: &[Monitor]) -> Result<Vec<WindowInfo>, String> {
-    let mut windows = enumerate(monitors).map_err(|e| format!("could not list windows: {e}"))?;
-    windows.retain(|w| classify(&w.traits) == WindowKind::Main);
-    windows.sort_by_key(|w| std::cmp::Reverse(w.placement.normal.area()));
-    Ok(windows)
-}
-
 fn find<'a>(windows: &'a [WindowInfo], exe_name: &str) -> Result<&'a WindowInfo, String> {
     windows
         .iter()
         .find(|w| w.exe_name().eq_ignore_ascii_case(exe_name))
         .ok_or_else(|| format!("{exe_name} has no main window open"))
-}
-
-struct Job {
-    name: String,
-    hwnd: HWND,
-    target: Target,
 }
 
 /// Moves all windows at once and checks them until each is in place or has used
@@ -207,41 +185,30 @@ fn settle(jobs: &[Job], monitors: &[Monitor]) -> Vec<Result<String, String>> {
 
 /// One check of one window. `None` means it was moved and needs another look.
 fn step(job: &Job, monitors: &[Monitor], moves: u32, last: bool) -> Option<Result<String, String>> {
-    let Job { name, hwnd, target } = job;
-    let placement = match inspect(*hwnd, monitors) {
-        Ok(window) => window.placement,
-        Err(e) => return Some(Err(format!("{name}: {e}"))),
-    };
-    let (frame, state) = (placement.frame(), placement.state.label());
-    let step = plan(&placement, target, monitors);
-    match step {
-        Plan::AlreadyThere => {
-            logger::info!("{name} in place at {frame} ({state}), {moves} moves");
-            Some(Ok(format!(
-                "{name} is in place after {moves} moves: frame {frame}, {state}"
-            )))
+    let Job { name, target, .. } = job;
+    let mode = if last { Mode::CheckOnly } else { Mode::Manual };
+    match engine::run(job, monitors, mode) {
+        Outcome::Moved => None,
+        Outcome::InPlace(p) => Some(Ok(format!(
+            "{name} is in place after {moves} moves: frame {}, {}",
+            p.frame(),
+            p.state.label()
+        ))),
+        Outcome::Misplaced(p) => Some(Err(format!(
+            "{name} did not stay at {} after {moves} moves, it is at {}, {}",
+            target.frame,
+            p.frame(),
+            p.state.label()
+        ))),
+        Outcome::OffScreen => Some(Err(format!(
+            "{} is not on any connected monitor, so {name} was not moved",
+            target.frame
+        ))),
+        Outcome::Fullscreen => Some(Ok(format!("{name} is fullscreen, not moved"))),
+        Outcome::Failed(e) => {
+            logger::warning!("could not move {name}: {e}");
+            Some(Err(format!("could not move {name}: {e}")))
         }
-        Plan::OffScreen => {
-            logger::warning!("{name}: {} is on no monitor, not moved", target.frame);
-            Some(Err(format!(
-                "{} is not on any connected monitor, so {name} was not moved",
-                target.frame
-            )))
-        }
-        Plan::Move { .. } | Plan::Minimize { .. } if last => {
-            logger::warning!("{name} did not reach {}, it is at {frame}", target.frame);
-            Some(Err(format!(
-                "{name} did not stay at {} after {moves} moves, it is at {frame}, {state}",
-                target.frame
-            )))
-        }
-        Plan::Move { .. } | Plan::Minimize { .. } => match execute(*hwnd, &step) {
-            Ok(()) => None,
-            Err(e) => {
-                logger::warning!("could not move {name}: {e}");
-                Some(Err(format!("could not move {name}: {e}")))
-            }
-        },
     }
 }
 

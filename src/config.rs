@@ -15,6 +15,7 @@ use crate::hotkey::Hotkey;
 use crate::logger::Level;
 use crate::matcher::{self, Subject};
 use crate::restore::{ShowState, Target};
+use crate::text::Language;
 use crate::topology::{Monitor, MonitorKey, fingerprint};
 
 const VERSION: u32 = 1;
@@ -50,6 +51,8 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
+    /// `en` or `th`.
+    pub language: Language,
     pub auto_restore: bool,
     /// Wait after the last display event, so every monitor has woken up.
     pub restore_delay_ms: u32,
@@ -64,6 +67,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             auto_restore: true,
             restore_delay_ms: 2500,
             verify_delay_ms: 2000,
@@ -205,7 +209,10 @@ impl Config {
             Some(index) => index,
             None => {
                 self.profiles.push(Profile {
-                    name: format!("{} จอ", key.len()),
+                    name: match key.len() {
+                        1 => "1 monitor".into(),
+                        count => format!("{count} monitors"),
+                    },
                     monitors: key,
                     pins: Vec::new(),
                 });
@@ -355,6 +362,9 @@ mod tests {
         let config = Config::parse("version = 1\n[settings]\nverify_delay_ms = 0").unwrap();
         assert_eq!(config.settings.verify_delay_ms, 0);
         assert_eq!(config.settings.restore_delay_ms, 2500);
+        assert_eq!(config.settings.language, Language::English);
+        let thai = Config::parse("version = 1\n[settings]\nlanguage = \"th\"").unwrap();
+        assert_eq!(thai.settings.language, Language::Thai);
         assert_eq!(config.settings.hotkeys, Hotkeys::default());
         let off = Config::parse("version = 1\n[settings.hotkeys]\npin = \"\"").unwrap();
         assert_eq!(Hotkeys::parse(&off.settings.hotkeys.pin), Ok(None));
@@ -371,6 +381,7 @@ mod tests {
             ("exe_name = \"Discord.exe\"", "exe_name = \" \""),
             ("Ctrl+Alt+Shift+P", "Ctrl+Hyper+P"),
             ("state = \"normal\"", "state = \"sideways\""),
+            ("language = \"en\"", "language = \"xx\""),
         ] {
             assert!(good.contains(from), "{from} missing from:\n{good}");
             assert!(Config::parse(&good.replace(from, to)).is_err(), "{to}");

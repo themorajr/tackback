@@ -318,6 +318,9 @@ try {
   ConfigHas 'pin = "Ctrl\+Alt\+K"' "a new shortcut is saved"
   Click 436 265
   ConfigHas "restore_delay_ms = 1100" "the delay can be changed"
+  Click 412 402
+  ConfigHas 'language = "th"' "the language can be changed"
+  ShootSettings "advanced-thai"
   Press 0x1B
   Press 0x09
   ShootSettings "keyboard"

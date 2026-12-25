@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # from release.yml
 
 permissions:
   contents: read
@@ -24,6 +25,13 @@ jobs:
       - name: Exe size
         shell: pwsh
         run: '"{0:N0} bytes" -f (Get-Item target/release/tackback.exe).Length'
+      - name: Needs no Visual C++ runtime
+        shell: bash
+        run: |
+          if grep -aoiE 'vcruntime[0-9_]+\.dll|msvcp[0-9]+\.dll|api-ms-win-crt-[a-z0-9-]+' target/release/tackback.exe; then
+            echo "the exe depends on the Visual C++ runtime"
+            exit 1
+          fi
       - name: Test with real windows
         shell: pwsh
         run: .github/scripts/e2e.ps1 -Exe target/release/tackback.exe
@@ -33,4 +41,10 @@ jobs:
           name: screenshots
           path: screenshots
           if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: target/release/tackback.exe
+          if-no-files-found: error
           retention-days: 7

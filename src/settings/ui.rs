@@ -5,7 +5,7 @@ use super::model::Model;
 use super::scene::Scene;
 use super::view;
 use crate::hotkey::Hotkey;
-use crate::text;
+use crate::text::{self, Language};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -38,6 +38,7 @@ pub enum Control {
     DelayLess,
     DelayMore,
     SecondCheck,
+    Language(Language),
     OpenConfig,
     Undo,
     CloseToast,
@@ -90,6 +91,7 @@ pub enum Action {
     SetHotkey(Shortcut, Hotkey),
     SetRestoreDelay(u32),
     SetSecondCheck(bool),
+    SetLanguage(Language),
     OpenConfig,
     Undo,
     CloseToast,
@@ -250,7 +252,7 @@ impl Ui {
             return Some(Action::Record(false));
         }
         let Some(hotkey) = Hotkey::new(modifiers, key) else {
-            self.show_toast(text::HOTKEY_INVALID, false);
+            self.show_toast(text::HOTKEY_INVALID.get(), false);
             return None;
         };
         let other = match shortcut {
@@ -258,7 +260,7 @@ impl Ui {
             Shortcut::Restore => &model.pin_hotkey,
         };
         if other.parse() == Ok(hotkey) {
-            self.show_toast(text::HOTKEY_TWICE, false);
+            self.show_toast(text::HOTKEY_TWICE.get(), false);
             return None;
         }
         self.recording = None;
@@ -310,6 +312,7 @@ impl Ui {
                 Action::SetRestoreDelay(more.min(DELAY_MAX.max(model.restore_delay_ms)))
             }
             Control::SecondCheck => Action::SetSecondCheck(model.verify_delay_ms == 0),
+            Control::Language(language) => Action::SetLanguage(language),
             Control::OpenConfig => Action::OpenConfig,
             Control::Undo => {
                 self.toast = None;
@@ -454,9 +457,9 @@ mod tests {
         // Holding the modifiers, a plain letter, and the other shortcut.
         assert_eq!(key(&mut ui, &model, 0x11, CTRL), None);
         assert_eq!(key(&mut ui, &model, 0x51, 0), None);
-        assert_eq!(ui.toast.as_ref().unwrap().text, text::HOTKEY_INVALID);
+        assert_eq!(ui.toast.as_ref().unwrap().text, text::HOTKEY_INVALID.get());
         assert_eq!(key(&mut ui, &model, 0x52, CTRL | ALT | SHIFT), None);
-        assert_eq!(ui.toast.as_ref().unwrap().text, text::HOTKEY_TWICE);
+        assert_eq!(ui.toast.as_ref().unwrap().text, text::HOTKEY_TWICE.get());
         assert_eq!(ui.recording, Some(Shortcut::Pin));
 
         let hotkey = Hotkey::new(CTRL | ALT, 0x51).unwrap();
@@ -466,6 +469,20 @@ mod tests {
 
         click(&mut ui, &model, record);
         assert_eq!(ui.handle(Input::Blur, &model), Some(Action::Record(false)));
+    }
+
+    #[test]
+    fn choosing_a_language() {
+        let model = model();
+        let mut ui = Ui::new(view::MIN_HEIGHT);
+        ui.go(View::Advanced);
+        let scene = view::build(&ui, &model, &LIGHT);
+        let lowest = scene.find(Control::OpenConfig).unwrap().area.bottom();
+        assert!(lowest <= view::MIN_HEIGHT, "fits a small screen");
+        for language in [Language::Thai, Language::English] {
+            let action = click(&mut ui, &model, Control::Language(language));
+            assert_eq!(action, Some(Action::SetLanguage(language)));
+        }
     }
 
     #[test]

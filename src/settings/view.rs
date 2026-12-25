@@ -5,7 +5,7 @@ use super::model::Model;
 use super::scene::{Align, Area, Palette, Scene, Shape, Stroke, WHITE, area};
 use super::ui::{Control, Shortcut, Ui, View};
 use crate::geometry::Rect;
-use crate::text;
+use crate::text::{self, Language};
 
 pub const WIDTH: f32 = 480.0;
 pub const HEIGHT: f32 = 700.0;
@@ -112,7 +112,7 @@ impl Painter<'_> {
         let heading = area(LEFT, 204.0, INNER, 22.0);
         self.scene.styled(
             heading,
-            text::PINNED_WINDOWS,
+            text::PINNED_WINDOWS.get(),
             (15.0, true),
             c.ink,
             Align::Left,
@@ -129,12 +129,12 @@ impl Painter<'_> {
         let top = height - 208.0;
         let pin = area(LEFT, top, half, 44.0);
         self.scene.fill(pin, 6.0, c.main);
-        self.button_text(pin, text::PIN_WINDOW, c.on_main);
+        self.button_text(pin, text::PIN_WINDOW.get(), c.on_main);
         self.scene.spot(Control::OpenPick, pin, 6.0);
         let restore = area(LEFT + half + 10.0, top, half, 44.0);
         let fill = self.is_hot(Control::Restore).then_some(c.hover);
         self.scene.outline(restore, 6.0, fill, c.border);
-        self.button_text(restore, text::MENU_RESTORE, c.ink);
+        self.button_text(restore, text::MENU_RESTORE.get(), c.ink);
         self.scene.spot(Control::Restore, restore, 6.0);
 
         self.divider(height - 150.0);
@@ -143,13 +143,13 @@ impl Painter<'_> {
             (
                 line(144.0),
                 Control::AutoRestore,
-                text::MENU_AUTO,
+                text::MENU_AUTO.get(),
                 self.model.auto_restore,
             ),
             (
                 line(100.0),
                 Control::Autostart,
-                text::MENU_AUTOSTART,
+                text::MENU_AUTOSTART.get(),
                 self.model.autostart,
             ),
         ] {
@@ -159,7 +159,7 @@ impl Painter<'_> {
         let more = area(LEFT - OUT, height - 56.0, INNER + 2.0 * OUT, 44.0);
         self.hover_fill(Control::OpenAdvanced, more, 6.0);
         let label = area(LEFT, more.y, 200.0, more.h);
-        self.scene.text(label, text::ADVANCED, 15.0, c.ink);
+        self.scene.text(label, text::ADVANCED.get(), 15.0, c.ink);
         let icon = area(more.right() - 26.0, more.y + 15.0, 8.0, 14.0);
         self.scene.icon(icon, CHEVRON, c.ink, 1.5);
         self.scene.spot(Control::OpenAdvanced, more, 6.0);
@@ -250,14 +250,14 @@ impl Painter<'_> {
         let title = area(middle.x, middle.y, middle.w, 24.0);
         self.scene.styled(
             title,
-            text::EMPTY_TITLE,
+            text::EMPTY_TITLE.get(),
             (15.0, false),
             c.ink,
             Align::Center,
         );
         let hint = area(middle.x, middle.y + 26.0, middle.w, 46.0);
         self.scene
-            .paragraph(hint, text::EMPTY_HINT, 14.0, c.soft, Align::Center);
+            .paragraph(hint, text::EMPTY_HINT.get(), 14.0, c.soft, Align::Center);
     }
 
     /// Draws the rows that are in view, and a scroll bar if some are not.
@@ -307,14 +307,15 @@ impl Painter<'_> {
 
     fn pick(&mut self) {
         let c = self.colors;
-        self.sub_title(text::PICK_TITLE);
+        self.sub_title(text::PICK_TITLE.get());
         let hint = area(LEFT, 96.0, INNER, 22.0);
-        self.scene.text(hint, text::PICK_HINT, 14.0, c.soft);
+        self.scene.text(hint, text::PICK_HINT.get(), 14.0, c.soft);
         let height = self.ui.height;
         let list = area(LEFT - OUT, 130.0, INNER + 2.0 * OUT, height - 20.0 - 130.0);
         if self.model.open.is_empty() {
             let line = area(LEFT, 130.0, INNER, 44.0);
-            self.scene.text(line, text::MENU_PIN_NOTHING, 15.0, c.ink);
+            self.scene
+                .text(line, text::MENU_PIN_NOTHING.get(), 15.0, c.ink);
         }
         self.list(list, self.model.open.len(), PICK_ROW, |painter, i, row| {
             let c = painter.colors;
@@ -323,9 +324,9 @@ impl Painter<'_> {
             painter.names(row, &window.name, &window.place, row.right() - 130.0);
             let action = area(row.right() - 126.0, row.y, 116.0, row.h);
             let label = if window.pinned {
-                text::PIN_AGAIN
+                text::PIN_AGAIN.get()
             } else {
-                text::PIN
+                text::PIN.get()
             };
             painter
                 .scene
@@ -336,18 +337,18 @@ impl Painter<'_> {
 
     fn advanced(&mut self) {
         let c = self.colors;
-        self.sub_title(text::ADVANCED);
+        self.sub_title(text::ADVANCED.get());
         for (y, shortcut, label, value) in [
             (
                 100.0,
                 Shortcut::Pin,
-                text::PIN_HOTKEY,
+                text::PIN_HOTKEY.get(),
                 &self.model.pin_hotkey,
             ),
             (
                 160.0,
                 Shortcut::Restore,
-                text::RESTORE_HOTKEY,
+                text::RESTORE_HOTKEY.get(),
                 &self.model.restore_hotkey,
             ),
         ] {
@@ -364,9 +365,9 @@ impl Painter<'_> {
             let line = if recording { c.accent } else { c.border };
             self.scene.outline(button, 6.0, Some(fill), line);
             let value = if recording {
-                text::PRESS_KEYS
+                text::PRESS_KEYS.get()
             } else if value.is_empty() {
-                text::NO_HOTKEY
+                text::NO_HOTKEY.get()
             } else {
                 value
             };
@@ -376,7 +377,7 @@ impl Painter<'_> {
         }
 
         self.divider(228.0);
-        self.setting(233.0, text::DELAY, text::DELAY_HINT);
+        self.setting(233.0, text::DELAY.get(), text::DELAY_HINT.get());
         let stepper = area(RIGHT - 164.0, 245.0, 164.0, 40.0);
         self.scene.outline(stepper, 6.0, Some(c.card), c.border);
         let less = area(stepper.x, stepper.y, 40.0, 40.0);
@@ -393,13 +394,39 @@ impl Painter<'_> {
         } else {
             check
         };
-        self.setting(301.0, text::SECOND_CHECK, &text::second_check_hint(shown));
+        self.setting(
+            301.0,
+            text::SECOND_CHECK.get(),
+            &text::second_check_hint(shown),
+        );
         self.switch(Control::SecondCheck, RIGHT - 44.0, 311.0, check > 0);
 
         self.divider(373.0);
-        let file = area(LEFT - OUT, 382.0, 176.0, 44.0);
+        let row = area(LEFT, 382.0, INNER, 40.0);
+        self.scene.text(row, text::LANGUAGE, 15.0, c.ink);
+        let choice = area(RIGHT - 176.0, row.y, 176.0, row.h);
+        self.scene.outline(choice, 6.0, Some(c.card), c.border);
+        for (x, language) in [
+            (choice.x, Language::English),
+            (choice.x + 88.0, Language::Thai),
+        ] {
+            let control = Control::Language(language);
+            let half = area(x, choice.y, 88.0, choice.h);
+            let ink = if self.model.language == language {
+                self.scene.fill(half, 6.0, c.main);
+                c.on_main
+            } else {
+                self.hover_fill(control, half, 6.0);
+                c.ink
+            };
+            self.scene
+                .styled(half, language.name(), (14.0, false), ink, Align::Center);
+            self.scene.spot(control, half, 6.0);
+        }
+
+        let file = area(LEFT - OUT, 430.0, 176.0, 44.0);
         self.hover_fill(Control::OpenConfig, file, 6.0);
-        self.button_text(file, text::MENU_CONFIG, c.link);
+        self.button_text(file, text::MENU_CONFIG.get(), c.link);
         self.scene.spot(Control::OpenConfig, file, 6.0);
     }
 
@@ -421,7 +448,7 @@ impl Painter<'_> {
             .spots
             .retain(|spot| spot.area.bottom() <= bar.y || spot.control.is_in_list());
         if toast.undo {
-            self.button_text(undo, text::UNDO, c.on_main);
+            self.button_text(undo, text::UNDO.get(), c.on_main);
             self.scene.spot(Control::Undo, undo, 6.0);
         }
         self.scene

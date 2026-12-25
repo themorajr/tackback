@@ -123,7 +123,15 @@ function ShootSettings($name) {
   $graphics.CopyFromScreen($area.Left, $area.Top, 0, 0, $image.Size)
   $image.Save("$Shots/settings-$name.png")
 }
-function ConfigHas($pattern, $message) { Check (Select-String $pattern $config -Quiet) $message }
+# Saving flushes to disk, which can take a while on a busy runner.
+function ConfigHas($pattern, $message, $expected = $true) {
+  foreach ($i in 1..20) {
+    if ([bool] (Select-String $pattern $config -Quiet) -eq $expected) { Write-Host "ok: $message"; return }
+    Start-Sleep -Milliseconds 250
+  }
+  Get-Content $config | Out-Host
+  throw "FAILED: $message"
+}
 function WaitLog($text, $count, $message) {
   foreach ($i in 1..20) {
     if (@(Select-String $text $log).Count -ge $count) { Write-Host "ok: $message"; return }
@@ -288,7 +296,7 @@ try {
   Click 388 258
   ConfigHas "enabled = true" "and on again"
   Click 442 258
-  Check (-not (Select-String "notepad.exe" $config -Quiet)) "a pin can be removed"
+  ConfigHas "notepad.exe" "a pin can be removed" $false
   ShootSettings "unpinned"
   Click 382 ($height - 38)
   ConfigHas "notepad.exe" "and brought back with undo"

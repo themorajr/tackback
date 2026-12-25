@@ -484,6 +484,7 @@ impl App {
         });
         match saved {
             Ok(config) => {
+                logger::debug!("config saved");
                 self.apply_config(config);
                 true
             }

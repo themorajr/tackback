@@ -2,9 +2,29 @@
 
 The section of a version becomes the text of its GitHub Release.
 
-## Unreleased
+## v0.1.2
 
-- LINE chats in a window of their own now stay where you put them. Before, one could be moved to LINE's pin while the main window was closed to the tray.
+Leaves LINE chats in a window of their own alone.
+
+**To update:** choose **Quit** from the icon next to the clock, replace your `tackback.exe` with the one below, and start it again. Your pins and settings stay.
+
+**New here?** Download `tackback.exe`, move it to a folder where it can stay, and start it. The exe is not signed, so Windows may show a blue warning the first time. Choose **More info**, then **Run anyway**. The [README](https://github.com/themorajr/tackback#readme) explains the rest.
+
+### Fixed
+
+- A LINE chat that you dragged out into its own window stays where you put it. Before, it could be moved to LINE's pin and resized while LINE's main window was closed to the tray.
+
+### What has been tried
+
+- On a Windows 11 PC with three monitors: Discord and LINE, locking until the monitors slept, and starting with Windows.
+- The LINE fix has been tested with a stand-in app, not yet with LINE itself.
+- **Not tried on a real PC yet:** unplugging a monitor, full sleep, and Windows 10.
+
+Please [report anything odd](https://github.com/themorajr/tackback/issues).
+
+---
+
+**ภาษาไทย:** แชต LINE ที่ลากแยกออกมาเป็นหน้าต่างของตัวเองจะอยู่ตรงที่คุณวางเสมอ ไม่ถูกย้ายไปที่ที่ปัก LINE ไว้ วิธีอัปเดต: กดออกจาก Tackback ที่ไอคอนข้างนาฬิกา เอา `tackback.exe` ตัวใหม่ไปทับตัวเดิม แล้วเปิดใหม่ ตำแหน่งที่ปักไว้ยังอยู่ครบ
 
 ## v0.1.1
 

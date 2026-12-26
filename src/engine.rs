@@ -5,7 +5,7 @@ use windows::Win32::Foundation::HWND;
 
 use crate::config::{Pin, Profile};
 use crate::logger;
-use crate::matcher::{WindowKind, assign, best_pin, classify, is_splash};
+use crate::matcher::{WindowKind, assign, best_pin, is_splash};
 use crate::restore::{Placement, Plan, ShowState, Target, is_fullscreen, plan};
 use crate::topology::Monitor;
 use crate::win32::window::{MoveError, WindowInfo, enumerate, execute, inspect};
@@ -26,7 +26,7 @@ pub fn main_windows(monitors: &[Monitor], known: &[isize]) -> Result<Vec<WindowI
 
 /// A main window of an app other than tackback itself.
 pub fn is_pinnable(window: &WindowInfo) -> bool {
-    window.pid != std::process::id() && classify(&window.traits) == WindowKind::Main
+    window.pid != std::process::id() && window.kind() == WindowKind::Main
 }
 
 /// The window the user most likely means when they pick "pin" from the tray

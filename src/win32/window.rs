@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Error, HRESULT, Owned, PWSTR};
 
 use crate::geometry::{FrameInsets, Rect, WorkspaceRect};
-use crate::matcher::{Subject, WindowTraits};
+use crate::matcher::{Subject, WindowKind, WindowTraits, classify};
 use crate::restore::{Placement, Plan, ShowState};
 use crate::topology::{Monitor, monitor_at};
 
@@ -46,6 +46,10 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    pub fn kind(&self) -> WindowKind {
+        classify(&self.traits, &self.subject())
+    }
+
     pub fn exe_name(&self) -> &str {
         let path = self.exe_path.as_deref().unwrap_or("?");
         path.rsplit('\\').next().unwrap_or(path)

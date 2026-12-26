@@ -2,6 +2,10 @@
 
 The section of a version becomes the text of its GitHub Release.
 
+## Unreleased
+
+- LINE chats in a window of their own now stay where you put them. Before, one could be moved to LINE's pin while the main window was closed to the tray.
+
 ## v0.1.1
 
 Fixes pinned Discord windows that stayed where they opened.

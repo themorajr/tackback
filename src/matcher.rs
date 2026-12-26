@@ -32,6 +32,8 @@ pub enum WindowKind {
     Untitled,
     /// Can be neither resized nor minimized: a splash screen or the desktop.
     Fixed,
+    /// A chat in a window of its own.
+    Chat,
 }
 
 impl WindowKind {
@@ -45,11 +47,12 @@ impl WindowKind {
             Self::Overlay => "overlay",
             Self::Untitled => "untitled",
             Self::Fixed => "fixed size",
+            Self::Chat => "chat",
         }
     }
 }
 
-pub const fn classify(w: &WindowTraits) -> WindowKind {
+pub fn classify(w: &WindowTraits, subject: &Subject<'_>) -> WindowKind {
     if !w.visible {
         WindowKind::Hidden
     } else if w.cloaked {
@@ -64,9 +67,18 @@ pub const fn classify(w: &WindowTraits) -> WindowKind {
         WindowKind::Untitled
     } else if !w.minimize_box && !w.resizable {
         WindowKind::Fixed
+    } else if is_line_chat(subject) {
+        WindowKind::Chat
     } else {
         WindowKind::Main
     }
+}
+
+/// LINE's chat windows have the class and styles of its main window, and may be
+/// all that is open, because LINE destroys the main window when it goes to the
+/// tray. Only the title tells them apart.
+fn is_line_chat(window: &Subject<'_>) -> bool {
+    window.exe_name.eq_ignore_ascii_case("LINE.exe") && window.title != "LINE"
 }
 
 /// What a pin is compared with.
@@ -323,13 +335,26 @@ mod tests {
 
     #[test]
     fn main_window() {
-        assert_eq!(classify(&MAIN), WindowKind::Main);
+        assert_eq!(classify(&MAIN, &LINE), WindowKind::Main);
         // Fixed-size apps such as Calculator-style tools can still minimize.
         let fixed_size_app = WindowTraits {
             resizable: false,
             ..MAIN
         };
-        assert_eq!(classify(&fixed_size_app), WindowKind::Main);
+        assert_eq!(classify(&fixed_size_app, &LINE), WindowKind::Main);
+    }
+
+    #[test]
+    fn line_chats_are_not_the_main_window() {
+        for title in ["Mom", "LINE Pay", "line"] {
+            let chat = Subject { title, ..LINE };
+            assert_eq!(classify(&MAIN, &chat), WindowKind::Chat);
+            let other_app = Subject {
+                exe_name: "Discord.exe",
+                ..chat
+            };
+            assert_eq!(classify(&MAIN, &other_app), WindowKind::Main);
+        }
     }
 
     #[test]
@@ -387,7 +412,7 @@ mod tests {
             ),
         ];
         for (traits, expected) in cases {
-            assert_eq!(classify(&traits), expected);
+            assert_eq!(classify(&traits, &LINE), expected);
         }
     }
 
@@ -398,6 +423,6 @@ mod tests {
             app_window: true,
             ..MAIN
         };
-        assert_eq!(classify(&window), WindowKind::Main);
+        assert_eq!(classify(&window, &LINE), WindowKind::Main);
     }
 }

@@ -369,10 +369,11 @@ try {
   Stop-Process -Name Discord -Force
   Start-Sleep 1
   $saved = Get-Content $config -Raw
+  $moves = @(Select-String "Discord.exe moved" $log).Count
   Start-Process $discord "Chrome_WidgetWin_1", "splash"
   foreach ($i in 1..40) { if (FrameOf "Discord.exe") { break }; Start-Sleep -Milliseconds 250 }
   Start-Sleep -Milliseconds 1500
-  Check (-not (Select-String "Discord.exe moved" $log -Quiet)) "a splash screen is left alone"
+  Check (@(Select-String "Discord.exe moved" $log).Count -eq $moves) "a splash screen is left alone"
   WaitFrame "40,50 700x480 normal" "the other client goes to the same pin" "Discord.exe"
   Check ((Get-Content $config -Raw) -eq $saved) "without touching the config"
   Run --pin, Discord.exe | Out-Null

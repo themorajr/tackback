@@ -51,15 +51,16 @@ function Run([string[]] $arguments, [int] $expected = 0) {
 function Place([string[]] $where, [int] $expected = 0) {
   Run (@("--place", "notepad.exe") + $where) $expected | Out-Null
 }
-function NotepadFrame {
+function NotepadFrame { FrameOf "notepad.exe" }
+function FrameOf($name) {
   $text = & $Exe --list-windows | Out-String
-  if ($text -match "notepad\.exe  \[main\][\s\S]*?state   (\w+)[\s\S]*?frame   (\S+ \S+)") {
+  if ($text -match "$([regex]::Escape($name))  \[main\][\s\S]*?state   (\w+)[\s\S]*?frame   (\S+ \S+)") {
     "$($Matches[2]) $($Matches[1])"
   }
 }
-function WaitFrame($expected, $message) {
+function WaitFrame($expected, $message, $name = "notepad.exe") {
   foreach ($i in 1..40) {
-    $frame = NotepadFrame
+    $frame = FrameOf $name
     if ($frame -eq $expected) { Write-Host "ok: $message"; return }
     Start-Sleep -Milliseconds 250
   }
@@ -356,6 +357,28 @@ try {
   Start-Sleep 2
   Check (Select-String "MAIN WINDOWS" "$env:APPDATA/tackback/logs/windows.txt" -Quiet) "the window list is written"
 
+  Step "an app that ships two clients"
+  $discord = Join-Path $env:APPDATA "Discord.exe"
+  $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+  & $csc /nologo /target:winexe "/out:$discord" "$PSScriptRoot\fake-discord.cs"
+  Check ($LASTEXITCODE -eq 0) "the stand-in for Discord compiles"
+  Start-Process $discord "Zed::Window"
+  foreach ($i in 1..40) { if (FrameOf "Discord.exe") { break }; Start-Sleep -Milliseconds 250 }
+  Run --place, Discord.exe, 40, 50, 700, 480 | Out-Null
+  Run --pin, Discord.exe | Out-Null
+  Stop-Process -Name Discord -Force
+  Start-Sleep 1
+  $saved = Get-Content $config -Raw
+  $moves = @(Select-String "Discord.exe moved" $log).Count
+  Start-Process $discord "Chrome_WidgetWin_1", "splash"
+  foreach ($i in 1..40) { if (FrameOf "Discord.exe") { break }; Start-Sleep -Milliseconds 250 }
+  Start-Sleep -Milliseconds 1500
+  Check (@(Select-String "Discord.exe moved" $log).Count -eq $moves) "a splash screen is left alone"
+  WaitFrame "40,50 700x480 normal" "the other client goes to the same pin" "Discord.exe"
+  Check ((Get-Content $config -Raw) -eq $saved) "without touching the config"
+  Run --pin, Discord.exe | Out-Null
+  Check (@(Select-String 'exe_name = "Discord.exe"' $config).Count -eq 1) "and shares that pin"
+
   Step "quit"
   Run --quit | Out-Null
   Check ($app.WaitForExit(3000)) "quits when asked"
@@ -365,7 +388,7 @@ try {
   if (Test-Path $log) { Write-Host "`n-- log"; Get-Content $log | Out-Host }
   throw
 } finally {
-  Stop-Process -Name tackback, notepad -Force -ErrorAction Ignore
+  Stop-Process -Name tackback, notepad, Discord -Force -ErrorAction Ignore
 }
 Write-Host "`nall checks passed"
 exit 0 # not the code of the last command that was meant to fail

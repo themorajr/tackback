@@ -3,9 +3,9 @@
 
 use windows::Win32::Foundation::HWND;
 
-use crate::config::Profile;
+use crate::config::{Pin, Profile};
 use crate::logger;
-use crate::matcher::{WindowKind, assign, classify};
+use crate::matcher::{WindowKind, assign, best_pin, classify, is_splash};
 use crate::restore::{Placement, Plan, ShowState, Target, is_fullscreen, plan};
 use crate::topology::Monitor;
 use crate::win32::window::{MoveError, WindowInfo, enumerate, execute, inspect};
@@ -47,7 +47,28 @@ pub struct Job {
 }
 
 pub fn jobs(profile: &Profile, windows: &[WindowInfo]) -> Vec<Job> {
-    let subjects: Vec<_> = windows.iter().map(WindowInfo::subject).collect();
+    let is_splash = |window: &WindowInfo| {
+        best_pin(&profile.pins, &window.subject()).is_some_and(|p| {
+            let pinned = profile.pins[p].target().frame.area();
+            is_splash(
+                window.traits.resizable,
+                window.placement.normal.area(),
+                pinned,
+            )
+        })
+    };
+    let windows: Vec<_> = windows.iter().filter(|w| !is_splash(w)).collect();
+    let subjects: Vec<_> = windows.iter().map(|w| w.subject()).collect();
+    for subject in &subjects {
+        let same_app = |pin: &Pin| pin.exe_name.eq_ignore_ascii_case(subject.exe_name);
+        if best_pin(&profile.pins, subject).is_none() && profile.pins.iter().any(same_app) {
+            logger::debug!(
+                "no pin of {} fits its window of class {}",
+                subject.exe_name,
+                subject.class
+            );
+        }
+    }
     assign(&profile.pins, &subjects)
         .into_iter()
         .map(|(p, w)| {

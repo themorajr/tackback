@@ -2,10 +2,29 @@
 
 The section of a version becomes the text of its GitHub Release.
 
-## Unreleased
+## v0.1.1
 
-- One pin now covers both clients that Discord installs side by side. Before, Discord stayed where it opened when the other client started than the one you had pinned.
+Fixes pinned Discord windows that stayed where they opened.
+
+**To update:** choose **Quit** from the icon next to the clock, replace your `tackback.exe` with the one below, and start it again. Your pins and settings stay.
+
+**New here?** Download `tackback.exe`, move it to a folder where it can stay, and start it. The exe is not signed, so Windows may show a blue warning the first time. Choose **More info**, then **Run anyway**. The [README](https://github.com/themorajr/tackback#readme) explains the rest.
+
+### Fixed
+
+- One pin now covers both clients that Discord can install side by side. Before, Discord stayed where it opened when the other client started than the one you had pinned. You do not have to pin again.
 - A small splash screen is no longer stretched to the pinned size.
+
+### What has been tried
+
+- New since v0.1.0-a, on a Windows 11 PC with three monitors: Tackback starting with Windows, and the Discord fix.
+- **Not tried on a real PC yet:** unplugging a monitor, full sleep, and Windows 10.
+
+Please [report anything odd](https://github.com/themorajr/tackback/issues).
+
+---
+
+**ภาษาไทย:** แก้ปัญหา Discord ไม่ไปลงตรงที่ปักไว้เมื่อเครื่องมี Discord ติดตั้งอยู่สองรุ่น วิธีอัปเดต: กดออกจาก Tackback ที่ไอคอนข้างนาฬิกา เอา `tackback.exe` ตัวใหม่ไปทับตัวเดิม แล้วเปิดใหม่ ตำแหน่งที่ปักไว้ยังอยู่ครบ ไม่ต้องปักใหม่
 
 ## v0.1.0-a
 

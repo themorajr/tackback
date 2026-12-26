@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::config::{self, Pinned};
 use crate::engine::{self, Job, Mode, Outcome};
 use crate::logger;
-use crate::matcher::{WindowKind, classify};
+use crate::matcher::WindowKind;
 use crate::pinning::{self, PinError};
 use crate::restore::Target;
 use crate::topology::{Monitor, monitor_at};
@@ -37,7 +37,7 @@ pub fn list_windows(all: bool) -> Result<String, String> {
 
     let (main, other): (Vec<_>, Vec<_>) = windows
         .iter()
-        .map(|w| (classify(&w.traits), w))
+        .map(|w| (w.kind(), w))
         .partition(|(kind, _)| *kind == WindowKind::Main);
     let shown = other
         .into_iter()

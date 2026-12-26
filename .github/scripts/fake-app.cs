@@ -1,9 +1,9 @@
-// Stands in for Discord in e2e.ps1: opens a window of the class given as the
-// first argument. With "splash" after it, a small fixed window comes first.
+// Stands in for Discord and LINE in e2e.ps1: opens a window with the class and
+// title given as arguments. With "splash" after them, a small fixed one comes first.
 using System;
 using System.Runtime.InteropServices;
 
-static class FakeDiscord
+static class FakeApp
 {
     delegate IntPtr WindowProc(IntPtr window, uint message, IntPtr w, IntPtr l);
 
@@ -50,9 +50,9 @@ static class FakeDiscord
     // A field, so the garbage collector leaves it alone.
     static readonly WindowProc Proc = DefWindowProcW;
 
-    static IntPtr Open(string className, uint style, int x, int y, int width, int height)
+    static IntPtr Open(string[] args, uint style, int x, int y, int width, int height)
     {
-        return CreateWindowExW(0, className, "Discord", style | Visible, x, y, width, height,
+        return CreateWindowExW(0, args[0], args[1], style | Visible, x, y, width, height,
             IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
     }
 
@@ -61,14 +61,14 @@ static class FakeDiscord
         var windowClass = new WindowClass { Proc = Proc, Name = args[0] };
         RegisterClassW(ref windowClass);
         var splash = IntPtr.Zero;
-        if (args.Length > 1)
+        if (args.Length > 2)
         {
-            splash = Open(args[0], Caption | MinimizeBox, 400, 200, 240, 200);
+            splash = Open(args, Caption | MinimizeBox, 400, 200, 240, 200);
             SetTimer(splash, (IntPtr)1, 4000, IntPtr.Zero);
         }
         else
         {
-            Open(args[0], OverlappedWindow, 200, 100, 600, 400);
+            Open(args, OverlappedWindow, 200, 100, 600, 400);
         }
         Message message;
         while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
@@ -76,7 +76,7 @@ static class FakeDiscord
             if (message.Id == Timer && message.Window == splash)
             {
                 DestroyWindow(splash);
-                Open(args[0], OverlappedWindow, 200, 100, 600, 400);
+                Open(args, OverlappedWindow, 200, 100, 600, 400);
             }
             DispatchMessageW(ref message);
         }

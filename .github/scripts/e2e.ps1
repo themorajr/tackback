@@ -67,10 +67,13 @@ function WaitFrame($expected, $message, $name = "notepad.exe") {
   Get-Content $log | Out-Host
   throw "FAILED: $message. It is at '$frame', expected '$expected'"
 }
+function WaitOpen($name) {
+  foreach ($i in 1..40) { if (FrameOf $name) { return }; Start-Sleep -Milliseconds 250 }
+  throw "$name did not open"
+}
 function StartNotepad {
   Start-Process notepad.exe
-  foreach ($i in 1..40) { if (NotepadFrame) { return }; Start-Sleep -Milliseconds 250 }
-  throw "Notepad did not open"
+  WaitOpen "notepad.exe"
 }
 function Press([byte[]] $keys) {
   foreach ($key in $keys) { [E2E.Native]::keybd_event($key, 0, 0, 0) }
@@ -360,18 +363,18 @@ try {
   Step "an app that ships two clients"
   $discord = Join-Path $env:APPDATA "Discord.exe"
   $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-  & $csc /nologo /target:winexe "/out:$discord" "$PSScriptRoot\fake-discord.cs"
-  Check ($LASTEXITCODE -eq 0) "the stand-in for Discord compiles"
-  Start-Process $discord "Zed::Window"
-  foreach ($i in 1..40) { if (FrameOf "Discord.exe") { break }; Start-Sleep -Milliseconds 250 }
+  & $csc /nologo /target:winexe "/out:$discord" "$PSScriptRoot\fake-app.cs"
+  Check ($LASTEXITCODE -eq 0) "the stand-in app compiles"
+  Start-Process $discord "Zed::Window", "Discord"
+  WaitOpen "Discord.exe"
   Run --place, Discord.exe, 40, 50, 700, 480 | Out-Null
   Run --pin, Discord.exe | Out-Null
   Stop-Process -Name Discord -Force
   Start-Sleep 1
   $saved = Get-Content $config -Raw
   $moves = @(Select-String "Discord.exe moved" $log).Count
-  Start-Process $discord "Chrome_WidgetWin_1", "splash"
-  foreach ($i in 1..40) { if (FrameOf "Discord.exe") { break }; Start-Sleep -Milliseconds 250 }
+  Start-Process $discord "Chrome_WidgetWin_1", "Discord", "splash"
+  WaitOpen "Discord.exe"
   Start-Sleep -Milliseconds 1500
   Check (@(Select-String "Discord.exe moved" $log).Count -eq $moves) "a splash screen is left alone"
   WaitFrame "40,50 700x480 normal" "the other client goes to the same pin" "Discord.exe"
@@ -379,16 +382,38 @@ try {
   Run --pin, Discord.exe | Out-Null
   Check (@(Select-String 'exe_name = "Discord.exe"' $config).Count -eq 1) "and shares that pin"
 
+  Step "a chat in its own window"
+  $line = Join-Path $env:APPDATA "LINE.exe"
+  Copy-Item $discord $line
+  $main = Start-Process $line "Qt663QWindowIcon", "LINE" -PassThru
+  WaitOpen "LINE.exe"
+  Run --place, LINE.exe, 60, 40, 720, 500 | Out-Null
+  Run --pin, LINE.exe | Out-Null
+  Stop-Process $main -Force
+  Start-Sleep 1
+  $moves = @(Select-String "LINE.exe moved" $log).Count
+  Start-Process $line "Qt663QWindowIcon", "Somebody"
+  Start-Sleep 2
+  Send $DISPLAYCHANGE
+  Start-Sleep 2
+  $text = & $Exe --list-windows | Out-String
+  Check ($text -match "LINE\.exe  \[chat\]") "the chat is open and known as one"
+  Check (@(Select-String "LINE.exe moved" $log).Count -eq $moves) "it stays where it is without the main window"
+  Run --pin, LINE.exe -expected 1 | Out-Null
+  Start-Process $line "Qt663QWindowIcon", "LINE"
+  WaitFrame "60,40 720x500 normal" "the main window still goes to its pin" "LINE.exe"
+  Check (@(Select-String "LINE.exe moved" $log).Count -eq $moves + 1) "and the chat still stays"
+
   Step "quit"
   Run --quit | Out-Null
   Check ($app.WaitForExit(3000)) "quits when asked"
   Run --quit -expected 1 | Out-Null
-  Check (-not (Select-String "Notepad" $log -CaseSensitive -Quiet)) "no window title in the log"
+  Check (-not (Select-String "Notepad|Somebody" $log -CaseSensitive -Quiet)) "no window title in the log"
 } catch {
   if (Test-Path $log) { Write-Host "`n-- log"; Get-Content $log | Out-Host }
   throw
 } finally {
-  Stop-Process -Name tackback, notepad, Discord -Force -ErrorAction Ignore
+  Stop-Process -Name tackback, notepad, Discord, LINE -Force -ErrorAction Ignore
 }
 Write-Host "`nall checks passed"
 exit 0 # not the code of the last command that was meant to fail

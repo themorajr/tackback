@@ -2,6 +2,11 @@
 
 The section of a version becomes the text of its GitHub Release.
 
+## Unreleased
+
+- One pin now covers both clients that Discord installs side by side. Before, Discord stayed where it opened when the other client started than the one you had pinned.
+- A small splash screen is no longer stretched to the pinned size.
+
 ## v0.1.0-a
 
 The first public version, and an early one. Tackback remembers where you pinned an app window and pulls it back when Windows throws it onto the wrong monitor, for example after the monitors slept or the PC was locked.

@@ -77,27 +77,52 @@ pub struct Subject<'a> {
     pub title: &'a str,
 }
 
-fn matches(pin: &Pin, window: &Subject<'_>) -> bool {
+/// Discord ships two clients under one exe name, and which of them starts can
+/// change from one day to the next.
+const DISCORD_CLASSES: [&str; 2] = ["Zed::Window", "Chrome_WidgetWin_1"];
+
+/// How well a pin fits a window, `None` if it does not. A title is a stronger
+/// hint than a class, and a class than the exe alone.
+fn fit(pin: &Pin, window: &Subject<'_>) -> Option<u8> {
     let contains = |part: &str| window.title.to_lowercase().contains(&part.to_lowercase());
-    pin.exe_name.eq_ignore_ascii_case(window.exe_name)
-        && pin
-            .window_class
-            .as_deref()
-            .is_none_or(|pattern| glob(pattern, window.class))
-        && pin.title_contains.as_deref().is_none_or(contains)
-        && !pin.exclude_titles.iter().any(|part| contains(part))
+    if !pin.exe_name.eq_ignore_ascii_case(window.exe_name)
+        || pin.exclude_titles.iter().any(|part| contains(part))
+    {
+        return None;
+    }
+    let title = match &pin.title_contains {
+        Some(part) if contains(part) => 3,
+        Some(_) => return None,
+        None => 0,
+    };
+    let class = match &pin.window_class {
+        Some(pattern) if glob(pattern, window.class) => 2,
+        Some(pattern) if is_other_discord(pattern, window) => 1,
+        Some(_) => return None,
+        None => 0,
+    };
+    Some(title + class)
 }
 
-/// A title is a stronger hint than a class, and a class than the exe alone.
-fn specificity(pin: &Pin) -> u8 {
-    u8::from(pin.title_contains.is_some()) * 2 + u8::from(pin.window_class.is_some())
+fn is_other_discord(pattern: &str, window: &Subject<'_>) -> bool {
+    window.exe_name.eq_ignore_ascii_case("Discord.exe")
+        && DISCORD_CLASSES.contains(&pattern)
+        && DISCORD_CLASSES.contains(&window.class)
 }
 
 /// The most specific pin for a window, the first one on a tie.
 pub fn best_pin(pins: &[Pin], window: &Subject<'_>) -> Option<usize> {
-    (0..pins.len())
-        .filter(|&i| matches(&pins[i], window))
-        .min_by_key(|&i| std::cmp::Reverse(specificity(&pins[i])))
+    pins.iter()
+        .enumerate()
+        .filter_map(|(i, pin)| Some((fit(pin, window)?, i)))
+        .min_by_key(|&(fit, _)| std::cmp::Reverse(fit))
+        .map(|(_, i)| i)
+}
+
+/// Some splash screens have the class and title of a main window. Unlike one,
+/// they are a fraction of the pinned size and cannot be resized.
+pub const fn is_splash(resizable: bool, area: i64, pinned_area: i64) -> bool {
+    !resizable && area < pinned_area / 5
 }
 
 /// Pairs each enabled pin with one window, as `(pin, window)` indexes. If
@@ -179,20 +204,24 @@ mod tests {
         }
     }
 
+    fn fits(pin: &Pin, window: &Subject<'_>) -> bool {
+        fit(pin, window).is_some()
+    }
+
     #[test]
     fn matches_on_every_given_field() {
-        assert!(matches(&pin(None, None), &LINE));
-        assert!(matches(&pin(Some("Qt*QWindowIcon"), Some("line")), &LINE));
-        assert!(!matches(&pin(Some("Qt*QWindowTool"), None), &LINE));
-        assert!(!matches(&pin(None, Some("call")), &LINE));
+        assert!(fits(&pin(None, None), &LINE));
+        assert!(fits(&pin(Some("Qt*QWindowIcon"), Some("line")), &LINE));
+        assert!(!fits(&pin(Some("Qt*QWindowTool"), None), &LINE));
+        assert!(!fits(&pin(None, Some("call")), &LINE));
         let other_app = Subject {
             exe_name: "LINEcall.exe",
             ..LINE
         };
-        assert!(!matches(&pin(None, None), &other_app));
+        assert!(!fits(&pin(None, None), &other_app));
         let mut excluded = pin(None, None);
         excluded.exclude_titles = vec!["other".into(), "LiNe".into()];
-        assert!(!matches(&excluded, &LINE));
+        assert!(!fits(&excluded, &LINE));
     }
 
     #[test]
@@ -211,6 +240,41 @@ mod tests {
             Some(0)
         );
         assert_eq!(best_pin(&[], &LINE), None);
+    }
+
+    #[test]
+    fn one_pin_covers_both_discord_clients() {
+        let discord = |class| Subject {
+            exe_name: "Discord.exe",
+            class,
+            title: "Discord",
+        };
+        let [new, old] = DISCORD_CLASSES.map(discord);
+        let pins = DISCORD_CLASSES.map(|class| Pin {
+            exe_name: "discord.exe".into(),
+            ..pin(Some(class), None)
+        });
+        assert_eq!(best_pin(&pins[..1], &old), Some(0));
+        assert_eq!(best_pin(&pins[1..], &new), Some(0));
+        // With a pin of its own, each client keeps to that.
+        assert_eq!(best_pin(&pins, &new), Some(0));
+        assert_eq!(best_pin(&pins, &old), Some(1));
+
+        assert!(!fits(&pins[0], &discord("Chrome_WidgetWin_0")));
+        let other_app = Subject {
+            exe_name: "LINE.exe",
+            ..old
+        };
+        assert!(!fits(&pin(Some("Zed::Window"), None), &other_app));
+    }
+
+    #[test]
+    fn splash_screens() {
+        let pinned = 1080 * 960;
+        assert!(is_splash(false, 300 * 300, pinned));
+        assert!(!is_splash(true, 300 * 300, pinned));
+        // A fixed-size app on a monitor with half the scale.
+        assert!(!is_splash(false, 540 * 480, pinned));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "tackback"
-version = "0.1.0-a"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Tacks Windows app windows to fixed coordinates and pulls them back after sleep or lock"
